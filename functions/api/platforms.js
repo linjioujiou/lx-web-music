@@ -1,13 +1,11 @@
 /**
  * Cloudflare Pages Function: /api/platforms
- * 返回桌面自定义音源脚本通过 inited.sources 声明的平台与音质。
- * 前端据此动态渲染当前平台的音质选项。
+ * 返回新版 ikun 音源 v6 声明的平台与音质。
  */
 
-// 与 ikun 音源脚本 MUSIC_QUALITY 一致
 const PLATFORM_QUALITY = {
   wy: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'master'],
-  tx: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master'],
+  tx: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos'],
   kg: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'master'],
   kw: ['128k', '320k', 'flac', 'flac24bit', 'hires'],
 };
@@ -26,11 +24,10 @@ const QUALITY_LABELS = {
   flac24bit: '24-bit 无损',
   hires: 'Hi-Res',
   atmos: '全景声',
-  atmos_plus: '全景声+',
   master: '母带',
 };
 
-const ORDER = ['wy', 'tx', 'kw', 'kg'];
+const ORDER = ['tx', 'wy', 'kw', 'kg'];
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {

@@ -1,16 +1,14 @@
 /**
  * Cloudflare Pages Function: /api/url
+ * 使用新版 ikun 音源 v6 (https://c.wwwweb.top/script/lxmusic) 协议解析音乐播放地址，
  * 兼容 lx-music-desktop 自定义音源的 request / musicUrl 调用协议。
  */
-
-const API_URL = 'https://c.wwwweb.top';
-const API_KEY = 'IKM-P29100001-dvH2e0WUwGU169aI-6o';
-const REQUEST_TIMEOUT = 20000;
+import { resolveIkunMusicUrl } from '../_lib/lx-runtime.js';
 
 const SOURCE_QUALITIES = {
   kg: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'master'],
   kw: ['128k', '320k', 'flac', 'flac24bit', 'hires'],
-  tx: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master'],
+  tx: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos'],
   wy: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'master'],
 };
 
@@ -39,7 +37,7 @@ function corsPreflight() {
 }
 
 function getMusicId(musicInfo) {
-  const value = musicInfo?.hash ?? musicInfo?.songmid;
+  const value = musicInfo?.hash ?? musicInfo?.songmid ?? musicInfo?.musicId;
   return value == null ? '' : String(value).trim();
 }
 
@@ -52,48 +50,6 @@ function parseDesktopRequest(body) {
     type: String(payload?.info?.type || '').toLowerCase(),
     musicInfo: payload?.info?.musicInfo,
   };
-}
-
-async function requestMusicUrl(source, musicInfo, type) {
-  const musicId = getMusicId(musicInfo);
-  if (!musicId) throw new Error('缺少歌曲 hash / songmid');
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT);
-  let response;
-  try {
-    response = await fetch(`${API_URL}/music/url`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': 'lx-music-desktop/2.0.0',
-        'X-Api-Key': API_KEY,
-      },
-      body: JSON.stringify({ source, musicId, quality: type }),
-      signal: controller.signal,
-    });
-  } catch (error) {
-    if (error?.name === 'AbortError') throw new Error('音源请求超时');
-    throw error;
-  } finally {
-    clearTimeout(timer);
-  }
-  const result = await response.json().catch(() => ({}));
-
-  if (Number(result?.code) === 200 && typeof result.url === 'string' && /^https?:\/\//.test(result.url)) {
-    return result.url;
-  }
-
-  switch (Number(result?.code)) {
-    case 403:
-      throw new Error('音源鉴权失败');
-    case 429:
-      throw new Error('音源请求过速');
-    case 500:
-      throw new Error(`获取 URL 失败：${result?.message || '未知错误'}`);
-    default:
-      throw new Error(result?.message || `音源请求失败（HTTP ${response.status}）`);
-  }
 }
 
 export async function onRequest(context) {
@@ -119,9 +75,12 @@ export async function onRequest(context) {
   if (!songInfo || typeof songInfo !== 'object') {
     return json({ code: 400, message: '缺少 info.musicInfo' }, 400);
   }
+  if (!getMusicId(songInfo)) {
+    return json({ code: 400, message: '缺少歌曲 hash / songmid' }, 400);
+  }
 
   try {
-    const url = await requestMusicUrl(source, songInfo, type);
+    const url = await resolveIkunMusicUrl(source, songInfo, type);
     return json({
       code: 0,
       requestKey,
