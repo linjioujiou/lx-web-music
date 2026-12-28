@@ -4,7 +4,7 @@
  */
 
 import { createFluidBackground } from './fluid-bg.js?v=am-sonify1';
-import { createAppleLyricsEngine } from './lyrics-engine.js?v=am-sonify1';
+import { createAppleLyricsEngine } from './lyrics-engine.js?v=am-controls3';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -134,12 +134,8 @@ const els = {
   npBtnMore: $('#npBtnMore'),
   npMoreWrap: $('#npMoreWrap'),
   npMoreMenu: $('#npMoreMenu'),
-  npMenuMode: $('#npMenuMode'),
-  npMenuModeVal: $('#npMenuModeVal'),
   npMenuQuality: $('#npMenuQuality'),
   npMenuQualityVal: $('#npMenuQualityVal'),
-  npMenuBlur: $('#npMenuBlur'),
-  npMenuBlurVal: $('#npMenuBlurVal'),
   npMenuTrans: $('#npMenuTrans'),
   npMenuTransVal: $('#npMenuTransVal'),
   npMiniCover: $('#npMiniCover'),
@@ -156,7 +152,6 @@ const els = {
   npBtnPlay: $('#npBtnPlay'),
   npBtnPrev: $('#npBtnPrev'),
   npBtnNext: $('#npBtnNext'),
-  npBtnMode: $('#npBtnMode'),
   npBtnMute: $('#npBtnMute'),
   npVolumeRow: $('#npVolumeRow'),
   npVolSliderFill: $('#npVolSliderFill'),
@@ -164,7 +159,6 @@ const els = {
   npVolMin: $('#npVolMin'),
   npVolMax: $('#npVolMax'),
   npBtnTrans: $('#npBtnTrans'),
-  npBtnBlur: $('#npBtnBlur'),
   npBtnLyricsPane: $('#npBtnLyricsPane'),
   npLyricsPane: $('#npLyricsPane'),
   npQueuePane: $('#npQueuePane'),
@@ -1010,7 +1004,6 @@ function updatePlayUI() {
   if (els.btnMode) els.btnMode.disabled = !hasQueue;
   if (els.npBtnPrev) els.npBtnPrev.disabled = !hasQueue;
   if (els.npBtnNext) els.npBtnNext.disabled = !hasQueue;
-  if (els.npBtnMode) els.npBtnMode.disabled = !hasQueue;
   if (els.npBtnPlay) els.npBtnPlay.disabled = playbackBusy || !hasCurrent;
   if (els.btnOpenDetail) els.btnOpenDetail.disabled = !hasCurrent;
   if (els.seekBar) els.seekBar.disabled = !audio.src;
@@ -1079,13 +1072,6 @@ function updateModeButton() {
     els.btnMode.dataset.mode = state.mode;
     els.btnMode.classList.toggle('is-active-mode', state.mode !== 'order');
   }
-  if (els.npBtnMode) {
-    els.npBtnMode.title = '播放模式：' + label;
-    els.npBtnMode.setAttribute('aria-label', '播放模式：' + label);
-    els.npBtnMode.dataset.mode = state.mode;
-    els.npBtnMode.classList.toggle('is-active-mode', state.mode !== 'order');
-  }
-  if (els.npMenuModeVal) els.npMenuModeVal.textContent = label;
 }
 
 function cycleMode() {
@@ -1457,19 +1443,9 @@ function bindEvents() {
       setMoreMenuOpen(!state.moreMenuOpen);
     });
   }
-  if (els.npMenuMode) {
-    els.npMenuMode.addEventListener('click', () => {
-      cycleMode();
-    });
-  }
   if (els.npMenuQuality) {
     els.npMenuQuality.addEventListener('click', () => {
       els.npQualityBadge?.click();
-    });
-  }
-  if (els.npMenuBlur) {
-    els.npMenuBlur.addEventListener('click', () => {
-      els.npBtnBlur?.click();
     });
   }
   if (els.npMenuTrans) {
@@ -1489,16 +1465,6 @@ function bindEvents() {
       els.npBtnTrans.classList.toggle('is-on', on);
       els.npBtnTrans.setAttribute('aria-pressed', on ? 'true' : 'false');
       if (els.npMenuTransVal) els.npMenuTransVal.textContent = on ? '开启' : '关闭';
-    });
-  }
-  if (els.npBtnBlur) {
-    els.npBtnBlur.addEventListener('click', () => {
-      if (!lyricsEngine) return;
-      const on = lyricsEngine.toggleBlur();
-      els.npBtnBlur.classList.toggle('is-on', on);
-      els.npBtnBlur.setAttribute('aria-pressed', on ? 'true' : 'false');
-      if (els.npMenuBlurVal) els.npMenuBlurVal.textContent = on ? '开启' : '关闭';
-      toast(on ? '歌词景深模糊已开启' : '歌词景深模糊已关闭', 1400);
     });
   }
   if (els.npQualityBadge) {
@@ -1531,7 +1497,6 @@ function bindEvents() {
   if (els.npBtnPlay) els.npBtnPlay.addEventListener('click', togglePlay);
   if (els.npBtnNext) els.npBtnNext.addEventListener('click', playNext);
   if (els.npBtnPrev) els.npBtnPrev.addEventListener('click', playPrev);
-  if (els.npBtnMode) els.npBtnMode.addEventListener('click', cycleMode);
 
   if (els.npSeekBar) {
     els.npSeekBar.addEventListener('pointerdown', () => els.npTimeline?.classList.add('is-scrubbing'));
@@ -1655,7 +1620,7 @@ function init() {
         if (!audio.duration) return;
         audio.currentTime = Math.min(targetSec, Math.max(0, audio.duration - 0.05));
       },
-      onMetaChange: ({ hasLyrics, isWordTimed, hasTranslation, showTranslation, enableBlur }) => {
+      onMetaChange: ({ hasLyrics, isWordTimed, hasTranslation, showTranslation }) => {
         if (els.npBtnTrans) {
           els.npBtnTrans.hidden = !hasTranslation;
           els.npBtnTrans.classList.toggle('is-on', showTranslation);
@@ -1663,22 +1628,11 @@ function init() {
         }
         if (els.npMenuTrans) els.npMenuTrans.hidden = !hasTranslation;
         if (els.npMenuTransVal) els.npMenuTransVal.textContent = showTranslation ? '开启' : '关闭';
-        if (els.npBtnBlur) {
-          els.npBtnBlur.classList.toggle('is-on', enableBlur);
-          els.npBtnBlur.setAttribute('aria-pressed', enableBlur ? 'true' : 'false');
-        }
-        if (els.npMenuBlurVal) els.npMenuBlurVal.textContent = enableBlur ? '开启' : '关闭';
         if (els.npLyricsHint) {
           els.npLyricsHint.textContent = !hasLyrics ? '' : (isWordTimed ? '逐字歌词' : '同步歌词');
         }
       },
     });
-    const initState = lyricsEngine.getState();
-    if (els.npBtnBlur) {
-      els.npBtnBlur.classList.toggle('is-on', initState.enableBlur);
-      els.npBtnBlur.setAttribute('aria-pressed', initState.enableBlur ? 'true' : 'false');
-    }
-    if (els.npMenuBlurVal) els.npMenuBlurVal.textContent = initState.enableBlur ? '开启' : '关闭';
   }
   syncQualityBadge(state.quality);
   if (!state.songs.length) els.empty.hidden = false;

@@ -367,7 +367,6 @@ export function createAppleLyricsEngine({ container, inner, audio, onSeek, onMet
   let lastFrameAt = 0;
 
   let showTranslation = localStorage.getItem('lx-lyric-trans') !== '0';
-  let enableBlur = localStorage.getItem('lx-lyric-blur') !== '0';
   let isWordTimed = false;
   let hasTranslation = false;
 
@@ -393,12 +392,9 @@ export function createAppleLyricsEngine({ container, inner, audio, onSeek, onMet
     }
   }
 
-  function applyBlurAndCascade(idx, prevIdx) {
+  function applyFocusCascade(idx, prevIdx) {
     const n = rowNodes.length;
     const goingDown = idx >= prevIdx;
-    const isDesktop = window.innerWidth >= 900;
-    const blurStep = isDesktop ? 1.85 : 1.35;
-    const blurMax = isDesktop ? 7.2 : 5.2;
 
     for (let i = 0; i < n; i++) {
       const el = rowNodes[i];
@@ -415,25 +411,21 @@ export function createAppleLyricsEngine({ container, inner, audio, onSeek, onMet
       }
 
       let opacity;
-      let blur;
       let scale;
       let y;
 
       if (dist === 0) {
         opacity = 1;
-        blur = 0;
         scale = 1;
         y = 0;
       } else if (dist < 0) {
         const t = Math.min(abs, 6) / 6;
         opacity = 0.44 - t * 0.24;
-        blur = Math.min(blurMax, abs * blurStep * 0.92);
         scale = 1 - Math.min(0.045, abs * 0.01);
         y = -Math.min(4, abs * 0.8);
       } else {
         const t = Math.min(abs, 7) / 7;
         opacity = 0.52 - t * 0.30;
-        blur = Math.min(blurMax, abs * blurStep);
         scale = 1 - Math.min(0.055, abs * 0.011);
         y = Math.min(6, abs * 0.9);
       }
@@ -445,7 +437,6 @@ export function createAppleLyricsEngine({ container, inner, audio, onSeek, onMet
       if (!goingDown && dist < 0) stagger = Math.min(abs * 22, 180);
 
       el.style.setProperty('--lo', clamp(opacity, 0.16, 1).toFixed(3));
-      el.style.setProperty('--lb', (enableBlur ? blur : 0).toFixed(2) + 'px');
       el.style.setProperty('--ls', clamp(scale, 0.94, 1).toFixed(3));
       el.style.setProperty('--ly', y.toFixed(2) + 'px');
       el.style.setProperty('--ld', `${stagger}ms`);
@@ -565,7 +556,7 @@ export function createAppleLyricsEngine({ container, inner, audio, onSeek, onMet
     if (idx !== activeIndex) {
       prevActiveIndex = activeIndex;
       activeIndex = idx;
-      applyBlurAndCascade(activeIndex, prevActiveIndex < 0 ? activeIndex : prevActiveIndex);
+      applyFocusCascade(activeIndex, prevActiveIndex < 0 ? activeIndex : prevActiveIndex);
       scrollToActive(instantScroll);
     }
     updateWordsAtTime(t);
@@ -609,7 +600,6 @@ export function createAppleLyricsEngine({ container, inner, audio, onSeek, onMet
         isWordTimed,
         hasTranslation,
         showTranslation,
-        enableBlur,
       });
     }
 
@@ -687,7 +677,7 @@ export function createAppleLyricsEngine({ container, inner, audio, onSeek, onMet
     });
 
     inner.appendChild(frag);
-    applyBlurAndCascade(-1, -1);
+    applyFocusCascade(-1, -1);
     if (audio && audio.currentTime > 0) {
       syncAtTime(audio.currentTime, { instantScroll: true });
     }
@@ -762,22 +752,13 @@ export function createAppleLyricsEngine({ container, inner, audio, onSeek, onMet
         });
       }
       if (typeof onMetaChange === 'function') {
-        onMetaChange({ hasLyrics: items.length > 0, isWordTimed, hasTranslation, showTranslation, enableBlur });
+        onMetaChange({ hasLyrics: items.length > 0, isWordTimed, hasTranslation, showTranslation });
       }
       requestAnimationFrame(() => scrollToActive(false));
       return showTranslation;
     },
-    toggleBlur() {
-      enableBlur = !enableBlur;
-      localStorage.setItem('lx-lyric-blur', enableBlur ? '1' : '0');
-      applyBlurAndCascade(activeIndex, activeIndex);
-      if (typeof onMetaChange === 'function') {
-        onMetaChange({ hasLyrics: items.length > 0, isWordTimed, hasTranslation, showTranslation, enableBlur });
-      }
-      return enableBlur;
-    },
     getState() {
-      return { isWordTimed, hasTranslation, showTranslation, enableBlur, hasLyrics: items.length > 0 };
+      return { isWordTimed, hasTranslation, showTranslation, hasLyrics: items.length > 0 };
     },
   };
 }

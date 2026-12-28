@@ -6,7 +6,7 @@
   <meta name="description" content="linjioujiou Web Music Player — 在线音乐播放" />
   <meta name="theme-color" content="#000000" />
   <title>linjioujiou Web Music Player</title>
-  <link rel="stylesheet" href="/css/style.css?v=am-controls2" />
+  <link rel="stylesheet" href="/css/style.css?v=am-controls3" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='48' fill='%231DB954'/%3E%3Cpath d='M30 62c12-4 24-6 40-4' stroke='black' stroke-width='6' fill='none' stroke-linecap='round'/%3E%3Cpath d='M28 48c15-5 30-7 46-4' stroke='black' stroke-width='6' fill='none' stroke-linecap='round'/%3E%3Cpath d='M26 35c18-6 36-8 52-4' stroke='black' stroke-width='6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E" />
 </head>
 <body>
@@ -259,17 +259,9 @@
                   <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true"><path d="M20.410,14.148C21.600,14.148 22.560,13.190 22.560,12.000C22.560,10.810 21.600,9.852 20.410,9.852C19.234,9.852 18.262,10.810 18.262,12.000C18.262,13.190 19.234,14.148 20.410,14.148ZM11.999,14.148C13.189,14.148 14.144,13.190 14.144,12.000C14.144,10.810 13.189,9.852 11.999,9.852C10.809,9.852 9.851,10.810 9.851,12.000C9.851,13.190 10.809,14.148 11.999,14.148ZM3.588,14.148C4.778,14.148 5.733,13.190 5.733,12.000C5.733,10.810 4.778,9.852 3.588,9.852C2.398,9.852 1.440,10.810 1.440,12.000C1.440,13.190 2.398,14.148 3.588,14.148Z"/></svg>
                 </button>
                 <div class="np-more-menu" id="npMoreMenu" role="menu" hidden>
-                  <button type="button" class="np-menu-item" id="npMenuMode" role="menuitem">
-                    <span>播放模式</span>
-                    <strong id="npMenuModeVal">顺序播放</strong>
-                  </button>
                   <button type="button" class="np-menu-item" id="npMenuQuality" role="menuitem">
                     <span>切换音质</span>
                     <strong id="npMenuQualityVal">较高</strong>
-                  </button>
-                  <button type="button" class="np-menu-item" id="npMenuBlur" role="menuitem">
-                    <span>歌词景深模糊</span>
-                    <strong id="npMenuBlurVal">开启</strong>
                   </button>
                   <button type="button" class="np-menu-item" id="npMenuTrans" role="menuitem" hidden>
                     <span>歌词翻译</span>
@@ -325,19 +317,10 @@
             </button>
           </div>
 
-          <!-- Row 5: Bottom 4-Icon Utility Dock (Lyrics / Blur-Trans / Play Mode / Queue) -->
+          <!-- Row 5: Bottom 2-Icon Utility Dock (Lyrics / Queue) -->
           <div class="np-bottom-dock" role="toolbar" aria-label="播放功能栏">
             <button type="button" class="np-dock-btn is-on" id="npBtnLyricsPane" title="逐字歌词" aria-label="切换逐字歌词" aria-pressed="true">
               <svg viewBox="0 0 28 28" width="26" height="26" fill="currentColor" aria-hidden="true"><path d="M14.4,12.2c0,-1.1 0.8,-1.9 2,-1.9c1.3,0 2.1,1 2.1,2.4c0,2 -1.7,3.2 -2.7,3.2c-0.3,0 -0.5,-0.2 -0.5,-0.4c0,-0.2 0.1,-0.4 0.4,-0.4c0.8,-0.2 1.4,-0.7 1.7,-1.4h-0.2c-0.2,0.3 -0.6,0.4 -1.1,0.4C15.1,14 14.4,13.2 14.4,12.2zM9.5,12.2c0,-1.1 0.8,-1.9 2,-1.9c1.3,0 2.1,1 2.1,2.4c0,2 -1.7,3.2 -2.7,3.2c-0.3,0 -0.5,-0.2 -0.5,-0.4c0,-0.2 0.1,-0.4 0.4,-0.4c0.8,-0.2 1.5,-0.7 1.7,-1.4h-0.2c-0.2,0.3 -0.6,0.4 -1.1,0.4C10.2,14 9.5,13.2 9.5,12.2zM10.4,21.4l2.8,-2.7c0.6,-0.6 0.9,-0.7 1.6,-0.7h4.6c1.3,0 2.1,-0.8 2.1,-2.1V9.4c0,-1.4 -0.8,-2.1 -2.1,-2.1H8.5C7.2,7.3 6.4,8 6.4,9.4v6.5c0,1.3 0.8,2.1 2.1,2.1h1c0.6,0 0.9,0.3 0.9,0.9V21.4zM9.9,24c-0.9,0 -1.5,-0.6 -1.5,-1.6v-2H7.9C5.4,20.3 4,19 4,16.5V9c0,-2.5 1.5,-4 4.1,-4h11.8C22.5,5 24,6.4 24,9v7.6c0,2.5 -1.5,3.8 -4.1,3.8h-5.1l-3.1,2.7C11,23.7 10.5,24 9.9,24z"/></svg>
-            </button>
-            <button type="button" class="np-dock-btn is-on" id="npBtnBlur" title="景深模糊 / 歌词样式" aria-label="切换歌词景深模糊" aria-pressed="true">
-              <svg viewBox="0 0 28 28" width="26" height="26" aria-hidden="true">
-                <path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M9.94 22.28 C10.25 22.28 10.49 22.13 10.86 21.77 L13.74 19.14 H19.14 C21.52 19.14 22.8 17.83 22.8 15.49 V9.37 C22.8 7.03 21.52 5.72 19.14 5.72 H8.86 C6.48 5.72 5.2 7.02 5.2 9.37 V15.49 C5.2 17.84 6.48 19.14 8.86 19.14 H9.23 V21.46 C9.23 21.96 9.49 22.28 9.94 22.28 Z"/>
-                <path fill="currentColor" fill-rule="evenodd" d="M9.97 13.6 C9.32 13.6 8.79 13.08 8.79 12.42 C8.79 11.77 9.32 11.24 9.97 11.24 C10.62 11.24 11.15 11.77 11.15 12.42 C11.15 13.08 10.62 13.6 9.97 13.6 Z M14.01 13.6 C13.35 13.6 12.82 13.08 12.82 12.42 C12.82 11.77 13.35 11.24 14.01 11.24 C14.65 11.24 15.19 11.77 15.19 12.42 C15.19 13.08 14.65 13.6 14.01 13.6 Z M18.04 13.6 C17.39 13.6 16.86 13.08 16.86 12.42 C16.86 11.77 17.39 11.24 18.04 11.24 C18.7 11.24 19.22 11.77 19.22 12.42 C19.22 13.08 18.7 13.6 18.04 13.6 Z"/>
-              </svg>
-            </button>
-            <button type="button" class="np-dock-btn" id="npBtnMode" title="顺序播放" aria-label="切换播放模式">
-              <svg viewBox="-1 -1 823 810" width="23" height="23" fill="currentColor" aria-hidden="true"><path d="M-0.5,410C-0.5,517 41,614.5 108,687C115.5,696 127.5,695.5 135.5,686.5L155,664C162,656.5 161.5,648 155,640C100,579 66,498.5 66,410C66,222.5 221.5,66.5 410,66.5C598.5,66.5 754,222.5 754,410C754,498 720,579 665,640C658.5,647.5 658,656.5 665,664L684.5,686.5C692.5,695.5 704.5,696 712,687C779,614.5 820.5,517 820.5,410C820.5,185 636.5,-0.5 410,-0.5C183.5,-0.5 -0.5,185 -0.5,410ZM113.5,410C113.5,482.5 139.5,548.5 183.5,600C191,610 203.5,609.5 212,600L232,578C238.5,570.5 238,562.5 232,554.5C200,515 180.5,465 180.5,410C180.5,284.5 284,180.5 410,180.5C536,180.5 639.5,284.5 639.5,410C639.5,465 620.5,515 588,554C582,562 581.5,570.5 588,577.5L608.5,600.5C616.5,609.5 629,610 636.5,600C680.5,548.5 706.5,482.5 706.5,410C706.5,247.5 573.5,113.5 410,113.5C246.5,113.5 113.5,247.5 113.5,410ZM227.5,410C227.5,447.5 239,482 259.5,511C266.5,522 280,522 289,512L310,489.5C315.5,483 315.5,476 312,468.5C300.5,452 294.5,431.5 294.5,410C294.5,347 347,294.5 410,294.5C473,294.5 525.5,347 525.5,410C525.5,431.5 519.5,452 508,468.5C504.5,476 504.5,483.5 510,489.5L531,512.5C540,522.5 554,522 560.5,510.5C581,482 592.5,447.5 592.5,410C592.5,310 510.5,227.5 410,227.5C309.5,227.5 227.5,310 227.5,410ZM160.5,807L659,807C681,807 689,784.5 675.5,769L429.5,490C419.5,478.5 400.5,478.5 390.5,490L144.5,769C130.5,784.5 139,807 160.5,807Z"/></svg>
             </button>
             <button type="button" class="np-dock-btn" id="btnSheetQueue" title="待播清单" aria-label="待播清单" aria-pressed="false">
               <svg viewBox="0 0 28 28" width="26" height="26" fill="currentColor" aria-hidden="true"><path d="M22.8,18.5c0.7,0 1.2,0.5 1.2,1.2c0,0.7 -0.5,1.2 -1.2,1.2H10.1c-0.7,0 -1.2,-0.5 -1.2,-1.2c0,-0.7 0.5,-1.2 1.2,-1.2H22.8zM5.5,21.2c-0.9,0 -1.5,-0.7 -1.5,-1.5c0,-0.8 0.7,-1.5 1.5,-1.5c0.8,0 1.5,0.7 1.5,1.5C7,20.5 6.4,21.2 5.5,21.2zM22.8,12.4c0.7,0 1.2,0.5 1.2,1.2c0,0.7 -0.5,1.2 -1.2,1.2H10.1c-0.7,0 -1.2,-0.5 -1.2,-1.2c0,-0.7 0.5,-1.2 1.2,-1.2H22.8zM5.5,15.1c-0.8,0 -1.5,-0.7 -1.5,-1.5c0,-0.9 0.7,-1.5 1.5,-1.5c0.8,0 1.5,0.7 1.5,1.5C7,14.4 6.4,15.1 5.5,15.1zM22.8,6.3c0.7,0 1.2,0.5 1.2,1.2c0,0.7 -0.5,1.2 -1.2,1.2H10.1c-0.7,0 -1.2,-0.5 -1.2,-1.2c0,-0.7 0.5,-1.2 1.2,-1.2H22.8zM5.5,9C4.7,9 4,8.3 4,7.5C4,6.7 4.7,6 5.5,6C6.4,6 7,6.7 7,7.5C7,8.3 6.4,9 5.5,9z"/></svg>
@@ -370,6 +353,6 @@
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   <audio id="audio" preload="metadata"></audio>
-  <script src="/js/app.js?v=am-controls2" type="module"></script>
+  <script src="/js/app.js?v=am-controls3" type="module"></script>
 </body>
 </html>

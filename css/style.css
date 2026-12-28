@@ -2799,10 +2799,10 @@ html, body {
   z-index: 2;
 }
 
-/* Row 5: Bottom 4-Icon Utility Dock */
+/* Row 5: Bottom 2-Icon Utility Dock */
 .np-bottom-dock {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   justify-items: center;
   align-items: center;
   width: 100%;
@@ -2825,15 +2825,11 @@ html, body {
   background: rgba(255,255,255,.10);
 }
 .np-dock-btn:active { transform: scale(.88); }
-.np-dock-btn.is-on,
-.np-dock-btn.is-active-mode,
-.np-bottom-dock #npBtnMode.is-active-mode {
+.np-dock-btn.is-on {
   color: rgba(255,255,255,.92);
   background: transparent;
 }
-.np-dock-btn.is-on:hover,
-.np-dock-btn.is-active-mode:hover,
-.np-bottom-dock #npBtnMode.is-active-mode:hover {
+.np-dock-btn.is-on:hover {
   background: rgba(255,255,255,.10);
 }
 
@@ -2877,25 +2873,22 @@ html, body {
   padding: 0;
 }
 
-/* Individual Lyric Row (Sonify YosLyricView focus blur cascade + wave stagger) */
+/* Individual Lyric Row (crisp opacity & scale cascade + wave stagger) */
 .am-lrc-row {
   --lo: 0.42;
-  --lb: 1.5px;
   --ls: 0.98;
   --ly: 0px;
   --ld: 0ms;
   padding: 10px 16px;
   border-radius: 16px;
   opacity: var(--lo);
-  filter: blur(var(--lb));
   transform: translate3d(0, var(--ly), 0) scale(var(--ls));
   transform-origin: left center;
   transition:
     opacity .46s cubic-bezier(.22, 1, .36, 1) var(--ld),
-    filter .50s cubic-bezier(.22, 1, .36, 1) var(--ld),
     transform .58s cubic-bezier(.22, 1, .36, 1) var(--ld),
     background-color .22s ease;
-  will-change: transform, opacity, filter;
+  will-change: transform, opacity;
 }
 .am-lrc-line {
   cursor: pointer;
@@ -2903,11 +2896,9 @@ html, body {
 .am-lrc-line:hover {
   background: rgba(255,255,255,.07);
   opacity: 0.92 !important;
-  filter: blur(0px) !important;
   transition-delay: 0ms !important;
 }
 .np-lyrics.is-browsing .am-lrc-row {
-  filter: blur(0px) !important;
   opacity: 0.72 !important;
   transition-delay: 0ms !important;
 }
@@ -2916,7 +2907,6 @@ html, body {
 }
 .am-lrc-row.is-active {
   opacity: 1 !important;
-  filter: blur(0px) !important;
   transform: translate3d(0, 0, 0) scale(1) !important;
   transition-delay: 0ms !important;
 }
