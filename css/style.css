@@ -2538,6 +2538,9 @@ html, body {
   color: #fff;
 }
 .np-circle-act:active { transform: scale(.9); }
+.np-circle-act .icon-fav-on { display: none; }
+.np-circle-act.is-faved .icon-fav-off { display: none; }
+.np-circle-act.is-faved .icon-fav-on { display: block; }
 .np-circle-act.is-faved {
   background: rgba(255,255,255,.88);
   color: rgba(24,24,28,.85);
@@ -2806,27 +2809,32 @@ html, body {
   padding-top: 4px;
 }
 .np-dock-btn {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
   border: 0;
   background: transparent;
-  color: rgba(255,255,255,.62);
+  color: rgba(255,255,255,.68);
   display: grid;
   place-items: center;
   cursor: pointer;
   transition: color .18s ease, background-color .18s ease, transform .14s cubic-bezier(.22, 1, .36, 1);
 }
 .np-dock-btn:hover {
-  color: rgba(255,255,255,.94);
+  color: rgba(255,255,255,.96);
   background: rgba(255,255,255,.10);
 }
 .np-dock-btn:active { transform: scale(.88); }
 .np-dock-btn.is-on,
 .np-dock-btn.is-active-mode,
 .np-bottom-dock #npBtnMode.is-active-mode {
-  color: #fff;
-  background: rgba(255,255,255,.15);
+  color: rgba(255,255,255,.92);
+  background: transparent;
+}
+.np-dock-btn.is-on:hover,
+.np-dock-btn.is-active-mode:hover,
+.np-bottom-dock #npBtnMode.is-active-mode:hover {
+  background: rgba(255,255,255,.10);
 }
 
 /* Right Full-Height Lyrics / Queue Column */
