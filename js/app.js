@@ -14,6 +14,7 @@ const PLACEHOLDER_COVER =
   "data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'300\' height=\'300\'%3E%3Cdefs%3E%3ClinearGradient id=\'g\' x1=\'0\' y1=\'0\' x2=\'1\' y2=\'1\'%3E%3Cstop stop-color=\'%231a1f2e\'/%3E%3Cstop offset=\'1\' stop-color=\'%23252c42\'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect fill=\'url(%23g)\' width=\'300\' height=\'300\'/%3E%3Ccircle cx=\'150\' cy=\'150\' r=\'70\' fill=\'none\' stroke=\'%23636b84\' stroke-width=\'2\' opacity=\'.5\'/%3E%3Ctext x=\'50%25\' y=\'52%25\' fill=\'%238b93a7\' text-anchor=\'middle\' dy=\'.3em\' font-size=\'42\' font-family=\'sans-serif\'%3E%E2%99%AA%3C/text%3E%3C/svg%3E";
 
 const STORAGE_KEY = 'lx-web-queue-v1';
+const FAVORITES_KEY = 'lx-web-favorites-v1';
 const QUALITY_KEY = 'lx-web-quality';
 const VOLUME_KEY = 'lx-web-volume';
 const SUPPORTED_SOURCES = new Set(['wy', 'tx', 'kw', 'kg']);
@@ -39,6 +40,15 @@ const QUALITY_LABELS = {
   hires: 'Hi-Res',
   atmos: '全景声',
   master: '母带',
+};
+const QUALITY_BADGE_TEXT = {
+  '128k': '标准 128K',
+  '320k': '较高 320K',
+  flac: '无损 FLAC',
+  flac24bit: '无损 24-bit',
+  hires: 'Hi-Res',
+  atmos: '杜比全景声',
+  master: '超清母带',
 };
 
 const MODE_PATHS = {
@@ -69,6 +79,8 @@ const state = {
   sheetPane: 'lyrics',
   showRemaining: true,
   seeking: false,
+  favorites: new Set(),
+  moreMenuOpen: false,
 };
 
 const audio = $('#audio');
@@ -118,6 +130,18 @@ const els = {
   npSheetTitle: $('#npSheetTitle'),
   npSheetArtist: $('#npSheetArtist'),
   npSheetSource: $('#npSheetSource'),
+  npBtnFav: $('#npBtnFav'),
+  npBtnMore: $('#npBtnMore'),
+  npMoreWrap: $('#npMoreWrap'),
+  npMoreMenu: $('#npMoreMenu'),
+  npMenuMode: $('#npMenuMode'),
+  npMenuModeVal: $('#npMenuModeVal'),
+  npMenuQuality: $('#npMenuQuality'),
+  npMenuQualityVal: $('#npMenuQualityVal'),
+  npMenuBlur: $('#npMenuBlur'),
+  npMenuBlurVal: $('#npMenuBlurVal'),
+  npMenuTrans: $('#npMenuTrans'),
+  npMenuTransVal: $('#npMenuTransVal'),
   npMiniCover: $('#npMiniCover'),
   npMiniTitle: $('#npMiniTitle'),
   npMiniArtist: $('#npMiniArtist'),
@@ -214,6 +238,59 @@ function loadQueue() {
     }
     saveQueue();
   } catch {}
+}
+
+function loadFavorites() {
+  try {
+    const raw = localStorage.getItem(FAVORITES_KEY);
+    if (!raw) return;
+    const arr = JSON.parse(raw);
+    if (Array.isArray(arr)) {
+      state.favorites = new Set(arr.filter((k) => typeof k === 'string'));
+    }
+  } catch {}
+}
+
+function saveFavorites() {
+  try {
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify([...state.favorites]));
+  } catch {}
+}
+
+function isFavorited(song) {
+  return Boolean(song && state.favorites.has(songKey(song)));
+}
+
+function syncFavoriteUI(song) {
+  if (!els.npBtnFav) return;
+  const faved = isFavorited(song);
+  els.npBtnFav.disabled = !song;
+  els.npBtnFav.classList.toggle('is-faved', faved);
+  els.npBtnFav.setAttribute('aria-pressed', faved ? 'true' : 'false');
+  els.npBtnFav.title = faved ? '取消收藏' : '收藏歌曲';
+  els.npBtnFav.setAttribute('aria-label', faved ? '取消收藏' : '收藏歌曲');
+}
+
+function toggleFavorite() {
+  const song = state.queue[state.currentIndex];
+  if (!song) {
+    toast('当前没有正在播放的歌曲');
+    return;
+  }
+  const key = songKey(song);
+  const willFav = !state.favorites.has(key);
+  if (willFav) state.favorites.add(key);
+  else state.favorites.delete(key);
+  saveFavorites();
+  syncFavoriteUI(song);
+  toast(willFav ? '已收藏「' + song.title + '」' : '已取消收藏', 1600);
+}
+
+function setMoreMenuOpen(open) {
+  const next = Boolean(open);
+  state.moreMenuOpen = next;
+  if (els.npMoreMenu) els.npMoreMenu.hidden = !next;
+  if (els.npBtnMore) els.npBtnMore.setAttribute('aria-expanded', next ? 'true' : 'false');
 }
 
 async function fetchJsonWithTimeout(url, timeoutMs = 15000) {
@@ -510,7 +587,8 @@ function renderQueue() {
 
 function syncQualityBadge(quality) {
   const q = quality || state.quality || '320k';
-  if (els.npQualityText) els.npQualityText.textContent = QUALITY_LABELS[q] || q;
+  if (els.npQualityText) els.npQualityText.textContent = QUALITY_BADGE_TEXT[q] || QUALITY_LABELS[q] || q;
+  if (els.npMenuQualityVal) els.npMenuQualityVal.textContent = QUALITY_LABELS[q] || q;
 }
 
 function updateNowPlaying(song) {
@@ -532,6 +610,7 @@ function updateNowPlaying(song) {
     if (els.npMiniTitle) els.npMiniTitle.textContent = '未在播放';
     if (els.npMiniArtist) els.npMiniArtist.textContent = '—';
     if (els.npSheetSource) els.npSheetSource.textContent = '—';
+    syncFavoriteUI(null);
     if (fluidBg) fluidBg.setArtwork('');
     if (els.ambientCover) {
       els.ambientCover.classList.remove('on');
@@ -552,12 +631,13 @@ function updateNowPlaying(song) {
   els.miniTitle.textContent = song.title;
   els.miniArtist.textContent = song.artist;
   if (els.npSheetTitle) els.npSheetTitle.textContent = song.title;
-  if (els.npSheetArtist) els.npSheetArtist.textContent = song.album ? `${song.artist} — ${song.album}` : song.artist;
+  if (els.npSheetArtist) els.npSheetArtist.textContent = song.artist || song.album || '未知歌手';
   if (els.npSheetCover) els.npSheetCover.src = cover;
   if (els.npMiniCover) els.npMiniCover.src = cover;
   if (els.npMiniTitle) els.npMiniTitle.textContent = song.title;
   if (els.npMiniArtist) els.npMiniArtist.textContent = song.artist;
   if (els.npSheetSource) els.npSheetSource.textContent = sourceLabel;
+  syncFavoriteUI(song);
   syncQualityBadge(state.quality);
   if (fluidBg) fluidBg.setArtwork(song.artwork || '');
   document.title = song.title + ' - ' + song.artist + ' · linjioujiou Web Music Player';
@@ -650,6 +730,7 @@ function openNowPlayingSheet() {
 
 function closeNowPlayingSheet() {
   if (!els.npSheet) return;
+  setMoreMenuOpen(false);
   state.sheetOpen = false;
   els.npSheet.classList.remove('is-open');
   document.body.classList.remove('np-open');
@@ -990,17 +1071,21 @@ function playPrev() {
 function updateModeButton() {
   const path = MODE_PATHS[state.mode] || MODE_PATHS.order;
   const label = MODE_LABELS[state.mode] || MODE_LABELS.order;
-  const apply = (btn) => {
-    if (!btn) return;
-    const svgPath = btn.querySelector('svg path');
+  if (els.btnMode) {
+    const svgPath = els.btnMode.querySelector('svg path');
     if (svgPath) svgPath.setAttribute('d', path);
-    btn.title = label;
-    btn.setAttribute('aria-label', label);
-    btn.dataset.mode = state.mode;
-    btn.classList.toggle('is-active-mode', state.mode !== 'order');
-  };
-  apply(els.btnMode);
-  apply(els.npBtnMode);
+    els.btnMode.title = label;
+    els.btnMode.setAttribute('aria-label', label);
+    els.btnMode.dataset.mode = state.mode;
+    els.btnMode.classList.toggle('is-active-mode', state.mode !== 'order');
+  }
+  if (els.npBtnMode) {
+    els.npBtnMode.title = '播放模式：' + label;
+    els.npBtnMode.setAttribute('aria-label', '播放模式：' + label);
+    els.npBtnMode.dataset.mode = state.mode;
+    els.npBtnMode.classList.toggle('is-active-mode', state.mode !== 'order');
+  }
+  if (els.npMenuModeVal) els.npMenuModeVal.textContent = label;
 }
 
 function cycleMode() {
@@ -1275,6 +1360,7 @@ function bindEvents() {
   els.qualitySelect.addEventListener('change', () => {
     state.quality = els.qualitySelect.value;
     localStorage.setItem(QUALITY_KEY, state.quality);
+    syncQualityBadge(state.quality);
     const label = QUALITY_LABELS[state.quality] || state.quality;
     const currentSong = state.queue[state.currentIndex];
     if (currentSong && audio.src) {
@@ -1362,12 +1448,47 @@ function bindEvents() {
   if (els.npQueueClear) {
     els.npQueueClear.addEventListener('click', () => els.clearQueue?.click());
   }
+  if (els.npBtnFav) {
+    els.npBtnFav.addEventListener('click', toggleFavorite);
+  }
+  if (els.npBtnMore) {
+    els.npBtnMore.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setMoreMenuOpen(!state.moreMenuOpen);
+    });
+  }
+  if (els.npMenuMode) {
+    els.npMenuMode.addEventListener('click', () => {
+      cycleMode();
+    });
+  }
+  if (els.npMenuQuality) {
+    els.npMenuQuality.addEventListener('click', () => {
+      els.npQualityBadge?.click();
+    });
+  }
+  if (els.npMenuBlur) {
+    els.npMenuBlur.addEventListener('click', () => {
+      els.npBtnBlur?.click();
+    });
+  }
+  if (els.npMenuTrans) {
+    els.npMenuTrans.addEventListener('click', () => {
+      els.npBtnTrans?.click();
+    });
+  }
+  document.addEventListener('click', (e) => {
+    if (state.moreMenuOpen && !els.npMoreWrap?.contains(e.target)) {
+      setMoreMenuOpen(false);
+    }
+  });
   if (els.npBtnTrans) {
     els.npBtnTrans.addEventListener('click', () => {
       if (!lyricsEngine) return;
       const on = lyricsEngine.toggleTranslation();
       els.npBtnTrans.classList.toggle('is-on', on);
       els.npBtnTrans.setAttribute('aria-pressed', on ? 'true' : 'false');
+      if (els.npMenuTransVal) els.npMenuTransVal.textContent = on ? '开启' : '关闭';
     });
   }
   if (els.npBtnBlur) {
@@ -1376,6 +1497,8 @@ function bindEvents() {
       const on = lyricsEngine.toggleBlur();
       els.npBtnBlur.classList.toggle('is-on', on);
       els.npBtnBlur.setAttribute('aria-pressed', on ? 'true' : 'false');
+      if (els.npMenuBlurVal) els.npMenuBlurVal.textContent = on ? '开启' : '关闭';
+      toast(on ? '歌词景深模糊已开启' : '歌词景深模糊已关闭', 1400);
     });
   }
   if (els.npQualityBadge) {
@@ -1443,7 +1566,8 @@ function bindEvents() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && state.sheetOpen) {
       e.preventDefault();
-      closeNowPlayingSheet();
+      if (state.moreMenuOpen) setMoreMenuOpen(false);
+      else closeNowPlayingSheet();
     }
   });
   if ('mediaSession' in navigator) {
@@ -1496,6 +1620,7 @@ function renderQualityOptions(source) {
 }
 function init() {
   loadQueue();
+  loadFavorites();
   renderQualityOptions(state.source);
   loadPlatforms();
   const vol = Number(localStorage.getItem(VOLUME_KEY) || 80);
@@ -1536,10 +1661,13 @@ function init() {
           els.npBtnTrans.classList.toggle('is-on', showTranslation);
           els.npBtnTrans.setAttribute('aria-pressed', showTranslation ? 'true' : 'false');
         }
+        if (els.npMenuTrans) els.npMenuTrans.hidden = !hasTranslation;
+        if (els.npMenuTransVal) els.npMenuTransVal.textContent = showTranslation ? '开启' : '关闭';
         if (els.npBtnBlur) {
           els.npBtnBlur.classList.toggle('is-on', enableBlur);
           els.npBtnBlur.setAttribute('aria-pressed', enableBlur ? 'true' : 'false');
         }
+        if (els.npMenuBlurVal) els.npMenuBlurVal.textContent = enableBlur ? '开启' : '关闭';
         if (els.npLyricsHint) {
           els.npLyricsHint.textContent = !hasLyrics ? '' : (isWordTimed ? '逐字歌词' : '同步歌词');
         }
@@ -1550,6 +1678,7 @@ function init() {
       els.npBtnBlur.classList.toggle('is-on', initState.enableBlur);
       els.npBtnBlur.setAttribute('aria-pressed', initState.enableBlur ? 'true' : 'false');
     }
+    if (els.npMenuBlurVal) els.npMenuBlurVal.textContent = initState.enableBlur ? '开启' : '关闭';
   }
   syncQualityBadge(state.quality);
   if (!state.songs.length) els.empty.hidden = false;

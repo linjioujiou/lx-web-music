@@ -6,7 +6,7 @@
   <meta name="description" content="linjioujiou Web Music Player — 在线音乐播放" />
   <meta name="theme-color" content="#000000" />
   <title>linjioujiou Web Music Player</title>
-  <link rel="stylesheet" href="/css/style.css?v=am-sonify1" />
+  <link rel="stylesheet" href="/css/style.css?v=am-controls1" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='48' fill='%231DB954'/%3E%3Cpath d='M30 62c12-4 24-6 40-4' stroke='black' stroke-width='6' fill='none' stroke-linecap='round'/%3E%3Cpath d='M28 48c15-5 30-7 46-4' stroke='black' stroke-width='6' fill='none' stroke-linecap='round'/%3E%3Cpath d='M26 35c18-6 36-8 52-4' stroke='black' stroke-width='6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E" />
 </head>
 <body>
@@ -218,17 +218,8 @@
         <span></span>
       </button>
 
-      <div class="np-top-actions" role="toolbar" aria-label="播放页视图控制">
+      <div class="np-top-actions" role="toolbar" aria-label="快捷切换">
         <button type="button" class="np-pill-btn" id="npBtnTrans" title="显示/隐藏翻译歌词" aria-pressed="true" hidden>译</button>
-        <button type="button" class="np-pill-btn is-on" id="npBtnBlur" title="景深模糊效果" aria-pressed="true" aria-label="切换景深模糊">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.7 4.7l1.6 1.6M17.7 17.7l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.7 19.3l1.6-1.6M17.7 6.3l1.6-1.6"/></svg>
-        </button>
-        <button type="button" class="np-pill-btn is-on" id="npBtnLyricsPane" title="切换逐字歌词" aria-pressed="true" aria-label="切换歌词">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M5 4.5A2.5 2.5 0 0 0 2.5 7v8A2.5 2.5 0 0 0 5 17.5h2.2l2.6 2.7a.85.85 0 0 0 1.46-.6v-2.1H19A2.5 2.5 0 0 0 21.5 15V7A2.5 2.5 0 0 0 19 4.5H5zm2.5 4.25h9a.85.85 0 1 1 0 1.7h-9a.85.85 0 1 1 0-1.7zm0 3.6h6.2a.85.85 0 1 1 0 1.7H7.5a.85.85 0 1 1 0-1.7z"/></svg>
-        </button>
-        <button type="button" class="np-pill-btn" id="btnSheetQueue" title="待播清单" aria-pressed="false" aria-label="待播清单">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.5 6.5h15M4.5 12h15M4.5 17.5h9.5"/><circle cx="18" cy="17.5" r="2.2" fill="currentColor" stroke="none"/></svg>
-        </button>
       </div>
     </header>
 
@@ -251,20 +242,44 @@
         </div>
 
         <div class="np-meta-band">
+          <!-- Row 1: Track Title / Artist + Star & More (...) Circle Buttons -->
           <div class="np-info">
             <div class="np-info-main">
               <h2 class="np-title" id="npSheetTitle">未在播放</h2>
               <p class="np-artist" id="npSheetArtist">选择一首歌曲开始聆听</p>
+              <span class="np-source-sr" id="npSheetSource" hidden>—</span>
             </div>
-            <div class="np-badges">
-              <span class="np-badge-source" id="npSheetSource">—</span>
-              <button type="button" class="np-badge-quality" id="npQualityBadge" title="切换音质">
-                <svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 10c1.4-4 3-4 4.4 0s3 4 4.4 0 3-4 4.4 0 2.1 2.2 2.8 0"/></svg>
-                <span id="npQualityText">较高</span>
+            <div class="np-info-actions">
+              <button type="button" class="np-circle-act" id="npBtnFav" title="收藏歌曲" aria-label="收藏歌曲" aria-pressed="false">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true"><path d="M12 2.9c.42 0 .8.24.98.62l2.36 4.78 5.28.77c.42.06.77.35.9.75.13.4.02.84-.28 1.13l-3.82 3.72.9 5.26c.07.42-.1.84-.44 1.09a1.08 1.08 0 0 1-1.15.08L12 18.62l-4.73 2.48a1.08 1.08 0 0 1-1.15-.08 1.08 1.08 0 0 1-.44-1.09l.9-5.26-3.82-3.72a1.08 1.08 0 0 1-.28-1.13c.13-.4.48-.69.9-.75l5.28-.77 2.36-4.78c.18-.38.56-.62.98-.62z"/></svg>
               </button>
+              <div class="np-more-wrap" id="npMoreWrap">
+                <button type="button" class="np-circle-act" id="npBtnMore" title="更多选项" aria-label="更多选项" aria-expanded="false" aria-controls="npMoreMenu">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.85"/><circle cx="12" cy="12" r="1.85"/><circle cx="18.5" cy="12" r="1.85"/></svg>
+                </button>
+                <div class="np-more-menu" id="npMoreMenu" role="menu" hidden>
+                  <button type="button" class="np-menu-item" id="npMenuMode" role="menuitem">
+                    <span>播放模式</span>
+                    <strong id="npMenuModeVal">顺序播放</strong>
+                  </button>
+                  <button type="button" class="np-menu-item" id="npMenuQuality" role="menuitem">
+                    <span>切换音质</span>
+                    <strong id="npMenuQualityVal">较高</strong>
+                  </button>
+                  <button type="button" class="np-menu-item" id="npMenuBlur" role="menuitem">
+                    <span>歌词景深模糊</span>
+                    <strong id="npMenuBlurVal">开启</strong>
+                  </button>
+                  <button type="button" class="np-menu-item" id="npMenuTrans" role="menuitem" hidden>
+                    <span>歌词翻译</span>
+                    <strong id="npMenuTransVal">开启</strong>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
+          <!-- Row 2: Liquid Scrubber + Elapsed / Centered Lossless Badge / Remaining -->
           <div class="np-timeline" id="npTimeline">
             <div class="np-scrub-track" id="npScrubTrack">
               <div class="np-scrub-fill" id="npScrubFill"></div>
@@ -272,42 +287,73 @@
             </div>
             <div class="np-times">
               <span id="npCurTime">0:00</span>
-              <span class="np-lyric-mode-tag" id="npLyricsHint"></span>
-              <button type="button" class="np-time-toggle" id="npDurTime" title="切换剩余/总时长">0:00</button>
+              <button type="button" class="np-lossless-pill" id="npQualityBadge" title="点击切换音质">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2.5 12c1.8-5.2 3.8-5.2 5.6 0s3.8 5.2 5.6 0 3.8-5.2 5.6 0 1.4 2.1 2.2 0"/><path d="M5.5 12c1.4-3.4 2.8-3.4 4.2 0s2.8 3.4 4.2 0 2.8-3.4 4.2 0" opacity=".55"/></svg>
+                <span id="npQualityText">较高 320K</span>
+              </button>
+              <button type="button" class="np-time-toggle" id="npDurTime" title="切换剩余/总时长">-0:00</button>
             </div>
+            <span id="npLyricsHint" hidden></span>
           </div>
 
+          <!-- Row 3: Pure 3-Button Apple Music Transport -->
           <div class="np-controls">
-            <button type="button" class="np-ctrl np-ctrl-sub" id="npBtnMode" title="顺序播放" aria-label="播放模式">
-              <svg class="icon-svg" viewBox="0 0 24 24" width="20" height="20"><path d="M4 6.25h10.5M4 12h10.5M4 17.75h6.5M17.5 7.75v8.5l5-4.25z"/></svg>
-            </button>
             <button type="button" class="np-ctrl np-ctrl-skip" id="npBtnPrev" title="上一首" aria-label="上一首">
-              <svg viewBox="0 0 28 28" width="30" height="30" fill="currentColor" aria-hidden="true"><path d="M13.3 15.14 22.8 20.8c.95.57 2.2-.1 2.2-1.22V8.42c0-1.12-1.25-1.79-2.2-1.22l-9.5 5.66a1.33 1.33 0 0 0 0 2.28zM3.3 15.14l9.5 5.66c.95.57 2.2-.1 2.2-1.22V8.42c0-1.12-1.25-1.79-2.2-1.22L3.3 12.86a1.33 1.33 0 0 0 0 2.28z"/></svg>
+              <svg viewBox="0 0 36 28" width="38" height="30" fill="currentColor" aria-hidden="true"><path d="M17.3 15.32 31.2 23.6c1.15.68 2.6-.14 2.6-1.48V5.88c0-1.34-1.45-2.16-2.6-1.48L17.3 12.68a1.55 1.55 0 0 0 0 2.64zM2.8 15.32 16.7 23.6c1.15.68 2.6-.14 2.6-1.48V5.88c0-1.34-1.45-2.16-2.6-1.48L2.8 12.68a1.55 1.55 0 0 0 0 2.64z"/></svg>
             </button>
             <button type="button" class="np-ctrl play" id="npBtnPlay" title="播放" aria-label="播放" data-playing="false">
-              <svg class="icon-play" viewBox="0 0 28 28" width="36" height="36" fill="currentColor" aria-hidden="true"><path d="M8.5 5.95c0-1.35 1.48-2.18 2.64-1.48l12.68 7.55c1.14.68 1.14 2.28 0 2.96l-12.68 7.55c-1.16.7-2.64-.13-2.64-1.48V5.95z"/></svg>
-              <svg class="icon-pause" viewBox="0 0 28 28" width="34" height="34" fill="currentColor" aria-hidden="true"><rect x="6.5" y="5" width="5.2" height="18" rx="2.2"/><rect x="16.3" y="5" width="5.2" height="18" rx="2.2"/></svg>
+              <svg class="icon-play" viewBox="0 0 32 34" width="38" height="40" fill="currentColor" aria-hidden="true"><path d="M6.5 4.65c0-1.65 1.8-2.66 3.22-1.8l18.35 11.1c1.38.84 1.38 2.86 0 3.7L9.72 28.75c-1.42.86-3.22-.15-3.22-1.8V4.65z"/></svg>
+              <svg class="icon-pause" viewBox="0 0 32 34" width="38" height="40" fill="currentColor" aria-hidden="true"><rect x="5" y="3" width="7.4" height="28" rx="2.6"/><rect x="19.6" y="3" width="7.4" height="28" rx="2.6"/></svg>
             </button>
             <button type="button" class="np-ctrl np-ctrl-skip" id="npBtnNext" title="下一首" aria-label="下一首">
-              <svg viewBox="0 0 28 28" width="30" height="30" fill="currentColor" aria-hidden="true"><path d="M14.7 12.86 5.2 7.2C4.25 6.63 3 7.3 3 8.42v11.16c0 1.12 1.25 1.79 2.2 1.22l9.5-5.66c.88-.52.88-1.76 0-2.28zm10 0-9.5-5.66C14.25 6.63 13 7.3 13 8.42v11.16c0 1.12 1.25 1.79 2.2 1.22l9.5-5.66c.88-.52.88-1.76 0-2.28z"/></svg>
-            </button>
-            <button type="button" class="np-ctrl np-ctrl-sub" id="npBtnMute" title="静音" aria-label="静音">
-              <svg class="vol-on" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.75h2.75L11 5.75v12.5L6.75 14.25H4zM14.75 9.5a3.75 3.75 0 0 1 0 5M17.5 7.25a7 7 0 0 1 0 9.5"/></svg>
-              <svg class="vol-off" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" hidden><path d="M4 9.75h2.75L11 5.75v12.5L6.75 14.25H4zM15.5 10l4.5 4M20 10l-4.5 4"/></svg>
+              <svg viewBox="0 0 36 28" width="38" height="30" fill="currentColor" aria-hidden="true"><path d="M18.7 12.68 4.8 4.4C3.65 3.72 2.2 4.54 2.2 5.88v16.24c0 1.34 1.45 2.16 2.6 1.48l13.9-8.28a1.55 1.55 0 0 0 0-2.64zm14.5 0L19.3 4.4c-1.15-.68-2.6.14-2.6 1.48v16.24c0 1.34 1.45 2.16 2.6 1.48l13.9-8.28a1.55 1.55 0 0 0 0-2.64z"/></svg>
             </button>
           </div>
 
-          <!-- Apple Music / Sonify horizontal liquid volume slider -->
+          <!-- Row 4: Apple Music Horizontal Liquid Volume Slider -->
           <div class="np-volume-row" id="npVolumeRow">
             <button type="button" class="np-vol-icon" id="npVolMin" aria-label="降低音量">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M4.5 9.5h3.2L12 5.5v13l-4.3-4H4.5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z"/></svg>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M5.5 9.2h3.4L13.5 5v14l-4.6-4.2H5.5a1.1 1.1 0 0 1-1.1-1.1v-3.4a1.1 1.1 0 0 1 1.1-1.1z"/></svg>
             </button>
             <div class="np-vol-slider" id="npVolSlider">
               <div class="np-vol-slider-fill" id="npVolSliderFill"></div>
               <input type="range" id="npVolBar" class="np-vol-slider-input" min="0" max="100" value="80" aria-label="音量" />
             </div>
-            <button type="button" class="np-vol-icon" id="npVolMax" aria-label="最大音量">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M3.5 9.5h3.2L11 5.5v13l-4.3-4H3.5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1zm11.2-1.1a.9.9 0 0 1 1.27.05 5.4 5.4 0 0 1 0 7.1.9.9 0 1 1-1.32-1.22 3.6 3.6 0 0 0 0-4.66.9.9 0 0 1 .05-1.27zm2.8-2.6a.9.9 0 0 1 1.27.04 9 9 0 0 1 0 12.32.9.9 0 1 1-1.31-1.24 7.2 7.2 0 0 0 0-9.84.9.9 0 0 1 .04-1.28z"/></svg>
+            <button type="button" class="np-vol-icon" id="npVolMax" aria-label="增大音量">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M3.2 9.2h3.2L11 5v14l-4.6-4.2H3.2a1.1 1.1 0 0 1-1.1-1.1v-3.4a1.1 1.1 0 0 1 1.1-1.1zm11.1-1.1a.95.95 0 0 1 1.34.06 5.6 5.6 0 0 1 0 7.68.95.95 0 1 1-1.4-1.28 3.7 3.7 0 0 0 0-5.12.95.95 0 0 1 .06-1.34zm3-2.8a.95.95 0 0 1 1.34.05 9.5 9.5 0 0 1 0 13.3.95.95 0 1 1-1.39-1.3 7.6 7.6 0 0 0 0-10.7.95.95 0 0 1 .05-1.35z"/></svg>
+            </button>
+          </div>
+
+          <!-- Row 5: Bottom 4-Icon Utility Dock (Lyrics / Blur-Trans / Play Mode / Queue) -->
+          <div class="np-bottom-dock" role="toolbar" aria-label="播放功能栏">
+            <button type="button" class="np-dock-btn is-on" id="npBtnLyricsPane" title="逐字歌词" aria-label="切换逐字歌词" aria-pressed="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4.5 5.75A2.75 2.75 0 0 1 7.25 3h9.5A2.75 2.75 0 0 1 19.5 5.75v8.5A2.75 2.75 0 0 1 16.75 17h-5.4L7 20.5V17h-.25A2.25 2.25 0 0 1 4.5 14.75v-9z"/>
+                <path d="M9.6 9.5c0-.8.6-1.4 1.35-1.4.72 0 1.25.55 1.25 1.35 0 1.2-.68 2.1-1.85 2.65m3.45-2.6c0-.8.6-1.4 1.35-1.4.72 0 1.25.55 1.25 1.35 0 1.2-.68 2.1-1.85 2.65" stroke-width="1.75"/>
+              </svg>
+            </button>
+            <button type="button" class="np-dock-btn is-on" id="npBtnBlur" title="景深模糊 / 歌词样式" aria-label="切换歌词景深模糊" aria-pressed="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4.5 5.75A2.75 2.75 0 0 1 7.25 3h9.5A2.75 2.75 0 0 1 19.5 5.75v8.5A2.75 2.75 0 0 1 16.75 17h-5.4L7 20.5V17h-.25A2.25 2.25 0 0 1 4.5 14.75v-9z"/>
+                <circle cx="9" cy="10" r="1.05" fill="currentColor" stroke="none"/>
+                <circle cx="12" cy="10" r="1.05" fill="currentColor" stroke="none"/>
+                <circle cx="15" cy="10" r="1.05" fill="currentColor" stroke="none"/>
+              </svg>
+            </button>
+            <button type="button" class="np-dock-btn" id="npBtnMode" title="顺序播放" aria-label="切换播放模式">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6.2 16.4a7.5 7.5 0 1 1 11.6 0"/>
+                <path d="M8.7 14.1a4.2 4.2 0 1 1 6.6 0"/>
+                <path d="M12 13.8 8.3 19.5h7.4L12 13.8z" fill="currentColor" stroke="none"/>
+              </svg>
+            </button>
+            <button type="button" class="np-dock-btn" id="btnSheetQueue" title="待播清单" aria-label="待播清单" aria-pressed="false">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" aria-hidden="true">
+                <circle cx="4.8" cy="6.5" r="1.2" fill="currentColor" stroke="none"/>
+                <circle cx="4.8" cy="12" r="1.2" fill="currentColor" stroke="none"/>
+                <circle cx="4.8" cy="17.5" r="1.2" fill="currentColor" stroke="none"/>
+                <path d="M9 6.5h11M9 12h11M9 17.5h11"/>
+              </svg>
             </button>
           </div>
         </div>
@@ -337,6 +383,6 @@
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   <audio id="audio" preload="metadata"></audio>
-  <script src="/js/app.js?v=am-sonify1" type="module"></script>
+  <script src="/js/app.js?v=am-controls1" type="module"></script>
 </body>
 </html>
