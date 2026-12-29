@@ -1396,33 +1396,13 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
 .np-sheet-top {
   position: relative;
   z-index: 4;
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   padding: max(16px, env(safe-area-inset-top)) var(--screen-margin) 10px;
   gap: 12px;
 }
 .np-top-left { display: flex; align-items: center; justify-content: flex-start; }
-.np-top-center {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  cursor: pointer;
-}
-.np-top-eyebrow {
-  font-family: var(--font-mono);
-  font-size: 0.65rem;
-  font-weight: 600;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--ink-secondary);
-}
-.np-top-sub {
-  font-family: var(--font-mono);
-  font-size: 0.64rem;
-  color: var(--ink-tertiary);
-}
 .np-glass-btn,
 .np-pill-btn {
   border: 1px solid var(--ink-10);
