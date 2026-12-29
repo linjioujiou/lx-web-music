@@ -367,8 +367,8 @@ body.is-playing .eq i:nth-child(3) { animation: eq 0.82s ease-in-out 0.3s infini
 
 /* Paper Circle Button with Tactile Spring Feedback */
 .paper-circle {
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   border-radius: var(--radius-pill);
   display: grid;
   place-items: center;
@@ -448,6 +448,8 @@ body.is-playing .eq i:nth-child(3) { animation: eq 0.82s ease-in-out 0.3s infini
   position: relative;
   display: inline-grid;
   grid-template-columns: repeat(4, 1fr);
+  align-items: center;
+  height: 40px;
   padding: var(--r-seg-pad);
   border-radius: var(--radius-pill);
   background: var(--paper);
@@ -473,7 +475,11 @@ body.is-playing .eq i:nth-child(3) { animation: eq 0.82s ease-in-out 0.3s infini
 .source-tab {
   position: relative;
   z-index: 1;
-  padding: 6px 13px;
+  height: 30px;
+  padding: 0 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--ink-secondary);
@@ -1009,6 +1015,7 @@ body.is-playing .eq i:nth-child(3) { animation: eq 0.82s ease-in-out 0.3s infini
   color: var(--ink-tertiary);
   border-bottom: 1px solid var(--hairline);
 }
+.track-head span:first-child { text-align: center; }
 .track-row {
   display: grid;
   grid-template-columns: 44px minmax(0, 2.2fr) minmax(0, 1.2fr) 64px 92px;
@@ -1163,7 +1170,7 @@ body.is-playing .eq i:nth-child(3) { animation: eq 0.82s ease-in-out 0.3s infini
   height: var(--player-h);
   z-index: 40;
   border-radius: var(--r-dock);
-  padding: 0 18px 0 var(--r-dock-pad);
+  padding: 0 14px;
   display: grid;
   grid-template-columns: minmax(220px, 1fr) minmax(300px, 1.35fr) minmax(220px, 1fr);
   align-items: center;
@@ -1452,8 +1459,8 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
   margin: 0 auto;
   padding: 0 44px max(22px, env(safe-area-inset-bottom));
   display: grid;
-  grid-template-columns: minmax(340px, 46%) minmax(0, 1fr);
-  gap: 20px 56px;
+  grid-template-columns: minmax(340px, 1fr) minmax(0, 1fr);
+  gap: 0;
   align-items: center;
   transition: grid-template-columns 0.36s var(--ease);
 }
@@ -1462,6 +1469,7 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
   justify-content: center;
   gap: 0;
 }
+.np-sheet[data-pane="album"] .np-stage { padding-right: 0; }
 .np-sheet[data-pane="album"] .np-right-pane { opacity: 0; pointer-events: none; transform: translate3d(32px, 0, 0); }
 
 /* Left Platter & Controls Stage */
@@ -1473,13 +1481,14 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
   gap: clamp(14px, 2.2vh, 22px);
   min-width: 0;
   width: 100%;
+  padding-right: 36px;
 }
 
 /* Signature Tinted Pressing Sleeve + Peeking Spinning Translucent Vinyl */
 .np-cover-stage {
   position: relative;
-  width: min(100%, 400px, 40vh);
-  aspect-ratio: 1.24 / 1;
+  width: min(100%, 340px, 42vh);
+  aspect-ratio: 1.28 / 1;
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -1487,8 +1496,8 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
 }
 .np-platter-disc {
   position: absolute;
-  right: 0;
-  width: 74%;
+  right: 2%;
+  width: 68%;
   aspect-ratio: 1;
   z-index: 1;
   animation: spin 18s linear infinite;
@@ -1498,7 +1507,7 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
 .np-cover-wrap {
   position: relative;
   z-index: 2;
-  width: 76%;
+  width: 72%;
   aspect-ratio: 1;
   border-radius: var(--radius-sleeve);
   overflow: hidden;
@@ -1507,7 +1516,7 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
   box-shadow: var(--shadow-sleeve);
   transition: transform 0.52s var(--ease);
 }
-.np-sheet.is-playing .np-cover-wrap { transform: translateX(-4px); }
+.np-sheet.is-playing .np-cover-wrap { transform: translateX(-2px); }
 .np-cover { width: 100%; height: 100%; object-fit: cover; }
 
 .np-meta-band {
@@ -1738,7 +1747,7 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
 
 /* Row 4: Paper Volume Bar */
 .np-volume-row { display: flex; align-items: center; gap: 12px; width: 100%; }
-.np-vol-icon { color: var(--ink-secondary); padding: 2px; display: grid; place-items: center; }
+.np-vol-icon { width: 24px; height: 24px; color: var(--ink-secondary); padding: 0; display: grid; place-items: center; flex-shrink: 0; }
 .np-vol-icon:hover { color: var(--ink); }
 .np-vol-slider {
   position: relative;
@@ -1801,7 +1810,7 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--hairline);
-  padding-left: 36px;
+  padding-left: 40px;
   transition: opacity 0.3s ease, transform 0.36s var(--ease);
 }
 .np-lyrics-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -2004,8 +2013,8 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
 
   .np-sheet-top { padding: max(12px, env(safe-area-inset-top)) 16px 6px; }
   .np-sheet-body { grid-template-columns: 1fr !important; gap: 0; padding: 4px 20px max(20px, env(safe-area-inset-bottom)); }
+  .np-stage { padding-right: 0; height: 100%; justify-content: space-evenly; gap: 14px; }
   .np-right-pane { border-left: 0; padding-left: 0; }
-  .np-stage { height: 100%; justify-content: space-evenly; gap: 14px; }
   .np-cover-stage { width: min(82vw, 340px, 34vh); }
   .np-meta-band { width: min(100%, 380px); gap: 12px; }
   .np-sheet[data-pane="album"] .np-right-pane { display: none; }
