@@ -202,10 +202,17 @@ let renderSeq = 0;
 /* =========================================================
    UTILITIES & STORAGE
    ========================================================= */
+function haptic(ms = 8) {
+  try { navigator.vibrate?.(ms); } catch {}
+}
+
 function toast(msg, ms = 2400) {
   if (!els.toast) return;
   els.toast.textContent = msg;
   els.toast.hidden = false;
+  els.toast.style.animation = 'none';
+  void els.toast.offsetWidth;
+  els.toast.style.animation = '';
   clearTimeout(toastTimer);
   if (ms > 0) toastTimer = setTimeout(() => { els.toast.hidden = true; }, ms);
 }
@@ -335,6 +342,7 @@ function toggleFavoriteSong(song) {
     state.favSongs = state.favSongs.filter((s) => songKey(s) !== key);
   }
   saveFavorites();
+  haptic(willFav ? 12 : 6);
   syncFavoriteUI(state.queue[state.currentIndex]);
   // Update any visible row star buttons
   $$(`.row-btn[data-fav-key="${CSS.escape(key)}"]`).forEach((btn) => {
@@ -862,6 +870,7 @@ function updatePlayUI() {
 }
 
 async function togglePlay() {
+  haptic(8);
   if (!audio.src) {
     if (state.queue.length) {
       if (state.currentIndex < 0) state.currentIndex = 0;
@@ -947,6 +956,7 @@ function updateModeButton() {
 }
 
 function cycleMode() {
+  haptic(6);
   const order = ['order', 'loop', 'single', 'shuffle'];
   state.mode = order[(order.indexOf(state.mode) + 1) % order.length];
   updateModeButton();
@@ -1671,6 +1681,7 @@ function bindEvents() {
   els.btnBackHist?.addEventListener('click', () => window.history.back());
   els.btnFwdHist?.addEventListener('click', () => window.history.forward());
   els.btnTheme?.addEventListener('click', () => {
+    haptic(6);
     const cur = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
     applyTheme(cur === 'dark' ? 'light' : 'dark');
   });

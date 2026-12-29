@@ -48,11 +48,31 @@
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", system-ui, sans-serif;
   --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
 
-  /* Radii (DESIGN.md) */
-  --radius-sleeve: 2px;
+  /* Concentric Radii (R_inner = R_outer - padding) */
+  --radius-sleeve: 6px;
+  --radius-sleeve-sm: 4px;
   --radius-pill: 9999px;
+  --r-dock: 37px;
+  --r-dock-pad: 12px;
+  --r-dock-inner: 25px;
+  --r-card: 18px;
+  --r-card-pad: 8px;
+  --r-card-inner: 10px;
+  --r-menu: 18px;
+  --r-menu-pad: 6px;
+  --r-menu-inner: 12px;
+  --r-seg-pad: 4px;
 
-  /* Rhythm & Layout */
+  /* Spring Physics & Tactile Feedback Curves */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring-snappy: cubic-bezier(0.22, 1.24, 0.36, 1);
+  --spring-bouncy: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --spring-gentle: cubic-bezier(0.22, 1.08, 0.36, 1);
+  --press-dur: 65ms;
+  --release-dur: 420ms;
+
+  /* Rhythm & Unified Alignment Rails */
+  --content-max: 1180px;
   --screen-margin: 28px;
   --chrome-margin: 20px;
   --row-height: 88px;
@@ -60,7 +80,6 @@
   --section-gap: 28px;
   --sidebar-w: 236px;
   --player-h: 74px;
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-theme="dark"] {
