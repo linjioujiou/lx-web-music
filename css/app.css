@@ -1714,12 +1714,12 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
 .np-ctrl.play {
   width: 64px;
   height: 64px;
-  background: var(--ink);
-  color: var(--paper);
-  box-shadow: var(--shadow-capsule);
+  background: transparent;
+  color: var(--ink);
+  box-shadow: none;
 }
-.np-ctrl.play:hover { background: var(--ink); transform: scale(1.06); }
-.np-ctrl.play:active { transform: scale(0.88); transition-duration: var(--press-dur); }
+.np-ctrl.play:hover { background: var(--ink-07); transform: scale(1.06); }
+.np-ctrl.play:active { transform: scale(0.86); transition-duration: var(--press-dur); }
 .np-ctrl.play .icon-play, .np-ctrl.play .icon-pause { grid-area: 1 / 1; pointer-events: none; }
 .np-ctrl.play .icon-pause { display: none; }
 .np-ctrl.play.is-playing .icon-play { display: none; }
@@ -1731,8 +1731,8 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  border: 2.5px solid color-mix(in srgb, var(--paper) 28%, transparent);
-  border-top-color: var(--paper);
+  border: 2.5px solid var(--ink-14);
+  border-top-color: var(--ink);
   animation: spin 0.75s linear infinite;
 }
 

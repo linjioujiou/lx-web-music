@@ -4,6 +4,7 @@
  */
 
 import { createAppleLyricsEngine } from './lyrics-engine.js?v=am-controls3';
+import { extractVinylPalette, pickThemeColors } from './vinyl-palette.js?v=tp4';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -192,6 +193,8 @@ const els = {
 let toastTimer = null;
 let lyricsEngine = null;
 let lyricRequestId = 0;
+let vinylColorRequestId = 0;
+let activeCoverPalette = null;
 let qualityFallbackActive = false;
 let playbackBusy = false;
 let searchRequestId = 0;
@@ -553,13 +556,66 @@ function hashTintIndex(str) {
   return h % VINYL_TINTS.length;
 }
 
+function applyPaletteVars(targetEl, palette, theme) {
+  const c = pickThemeColors(palette, theme);
+  if (!c || !targetEl) return;
+  for (const node of [targetEl, ...targetEl.querySelectorAll('.sleeve-unit, .sleeve-stage, .vinyl-disc')]) {
+    node.style.setProperty('--disc-tint', c.tint);
+    node.style.setProperty('--disc-deep', c.deep);
+  }
+}
+
+function syncActiveCoverPaletteToTheme() {
+  const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+  const c = pickThemeColors(activeCoverPalette, theme);
+  if (c) {
+    document.documentElement.style.setProperty('--active-tint', c.tint);
+    document.documentElement.style.setProperty('--active-deep', c.deep);
+    if (els.npPlatterDisc) {
+      els.npPlatterDisc.style.setProperty('--disc-tint', c.tint);
+      els.npPlatterDisc.style.setProperty('--disc-deep', c.deep);
+    }
+    const brandDisc = $('.brand-disc');
+    if (brandDisc) {
+      brandDisc.style.setProperty('--disc-tint', c.tint);
+      brandDisc.style.setProperty('--disc-deep', c.deep);
+    }
+  }
+  $$('[data-cover-tint]').forEach((el) => {
+    const pal = el._vinylPalette;
+    if (pal) applyPaletteVars(el, pal, theme);
+  });
+}
+
+function tintElementFromCover(el, coverUrl) {
+  if (!el || !coverUrl) return;
+  el.dataset.coverTint = '1';
+  extractVinylPalette(coverUrl).then((pal) => {
+    if (!pal || !el.isConnected) return;
+    el._vinylPalette = pal;
+    const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    applyPaletteVars(el, pal, theme);
+  });
+}
+
 function applyActivePressingTint(song) {
   const idx = song ? hashTintIndex(songKey(song)) : 0;
   const spec = VINYL_TINTS[idx];
+  activeCoverPalette = null;
   document.documentElement.style.setProperty('--active-tint', spec.tint);
   document.documentElement.style.setProperty('--active-deep', spec.deep);
   if (els.npPlatterDisc) {
     els.npPlatterDisc.className = `vinyl-disc np-platter-disc ${spec.cls}`;
+    els.npPlatterDisc.style.removeProperty('--disc-tint');
+    els.npPlatterDisc.style.removeProperty('--disc-deep');
+  }
+  const reqId = ++vinylColorRequestId;
+  if (song?.artwork) {
+    extractVinylPalette(song.artwork).then((pal) => {
+      if (reqId !== vinylColorRequestId || !pal) return;
+      activeCoverPalette = pal;
+      syncActiveCoverPaletteToTheme();
+    });
   }
 }
 
@@ -579,6 +635,7 @@ function applyTheme(theme) {
     }
     els.btnTheme.title = next === 'dark' ? '切换浅色纸面模式' : '切换深色暗房模式';
   }
+  syncActiveCoverPaletteToTheme();
 }
 
 function updateNowPlaying(song) {
@@ -1224,6 +1281,7 @@ async function renderHome(seq) {
         navigate(`#/playlist/${chart.id}`);
       });
       grid.appendChild(row);
+      if (chart.cover) tintElementFromCover(row, chart.cover);
     });
     v.appendChild(sec);
   }
@@ -1256,6 +1314,7 @@ async function renderHome(seq) {
         navigate(`#/playlist/${pl.id}`);
       });
       grid.appendChild(card);
+      if (pl.cover) tintElementFromCover(card, pl.cover);
     });
     v.appendChild(sec);
   }
@@ -1348,6 +1407,7 @@ async function renderCharts(seq) {
         navigate(`#/playlist/${item.id}`);
       });
       grid.appendChild(card);
+      if (item.cover) tintElementFromCover(card, item.cover);
     });
     v.querySelector('.skeleton-grid')?.replaceWith(grid);
   } catch (err) {
@@ -1394,6 +1454,7 @@ async function renderPlaylistPage(id, seq) {
       playList(songs, Math.floor(Math.random() * songs.length));
     });
     v.appendChild(hero);
+    if (pl.cover) tintElementFromCover(hero.querySelector('.hero-sleeve'), pl.cover);
     v.appendChild(renderTrackTable(songs, { mode: 'collection', emptyTitle: '歌单为空', emptyDesc: '暂无可展示歌曲' }));
   } catch (err) {
     if (seq !== renderSeq) return;
@@ -1516,6 +1577,7 @@ function renderFavoritesPage() {
     `</div>`;
   hero.querySelector('#btnPlayFavAll')?.addEventListener('click', () => playList(songs, 0));
   v.appendChild(hero);
+  if (songs[0]?.artwork) tintElementFromCover(hero.querySelector('.hero-sleeve'), songs[0].artwork);
   v.appendChild(renderTrackTable(songs, {
     mode: 'collection',
     emptyTitle: '还没有收藏歌曲',
@@ -1552,6 +1614,7 @@ function renderRecentPage() {
     toast('已清空最近播放');
   });
   v.appendChild(hero);
+  if (songs[0]?.artwork) tintElementFromCover(hero.querySelector('.hero-sleeve'), songs[0].artwork);
   v.appendChild(renderTrackTable(songs, {
     mode: 'collection',
     emptyTitle: '暂无播放记录',
