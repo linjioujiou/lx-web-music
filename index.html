@@ -4,199 +4,160 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description" content="linjioujiou Web Music Player — 在线音乐播放" />
-  <meta name="theme-color" content="#000000" />
+  <meta name="theme-color" content="#0b0c12" />
   <title>linjioujiou Web Music Player</title>
-  <link rel="stylesheet" href="/css/style.css?v=am-controls3" />
+  <link rel="preconnect" href="https://p1.music.126.net" crossorigin />
+  <link rel="preconnect" href="https://p2.music.126.net" crossorigin />
+  <link rel="stylesheet" href="/css/app.css?v=sonify-ui1" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='48' fill='%231DB954'/%3E%3Cpath d='M30 62c12-4 24-6 40-4' stroke='black' stroke-width='6' fill='none' stroke-linecap='round'/%3E%3Cpath d='M28 48c15-5 30-7 46-4' stroke='black' stroke-width='6' fill='none' stroke-linecap='round'/%3E%3Cpath d='M26 35c18-6 36-8 52-4' stroke='black' stroke-width='6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E" />
 </head>
 <body>
-  <div class="app">
-    <aside class="sidebar">
-      <div class="sidebar-brand">
-        <div class="logo" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22zm5.1 15.9a.8.8 0 0 1-1.1.3c-3-1.8-6.8-2.2-11.2-1.2a.8.8 0 1 1-.35-1.55c4.8-1.1 9-0.6 12.35 1.35a.8.8 0 0 1 .3 1.1zm1.5-3.3a1 1 0 0 1-1.35.35c-3.45-2.1-8.7-2.7-12.75-1.5a1 1 0 1 1-.55-1.9c4.65-1.35 10.4-.65 14.3 1.75a1 1 0 0 1 .35 1.3zm.15-3.45c-4.15-2.45-11-2.7-14.95-1.5a1.15 1.15 0 1 1-.65-2.2c4.5-1.35 12-1.05 16.7 1.7a1.15 1.15 0 1 1-1.1 2z"/></svg>
-        </div>
-        <span class="brand-text">linjioujiou Web Music Player</span>
-      </div>
+  <!-- Sonify 动态取色流体背景 -->
+  <div class="app-backdrop" id="appBackdrop" aria-hidden="true">
+    <div class="np-fluid-base" id="appFluidBase"></div>
+    <div class="np-fluid-layer" id="appFluidLayer"></div>
+  </div>
+  <div class="app-scrim" aria-hidden="true"></div>
 
-      <nav class="side-nav" aria-label="主导航">
-        <button type="button" class="nav-item active" data-view="home" id="navHome">
-          <svg class="icon-svg" viewBox="0 0 24 24" width="21" height="21"><path d="M4 10.75 12 4l8 6.75V19a1.5 1.5 0 0 1-1.5 1.5h-3.75v-5.25H9.25V20.5H5.5A1.5 1.5 0 0 1 4 19z"/></svg>
+  <div class="shell">
+    <aside class="sidebar glass" id="sidebar">
+      <a class="brand" href="#/home" aria-label="首页">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M9 17.5V6.2c0-.5.35-.93.84-1.02l8.9-1.68c.64-.12 1.26.37 1.26 1.03V15.5"/><circle cx="6.6" cy="17.6" r="2.9"/><circle cx="17.6" cy="15.6" r="2.9"/></svg>
+        </span>
+        <span class="brand-text"><strong>linjioujiou</strong><small>Web Music Player</small></span>
+      </a>
+
+      <nav class="nav" aria-label="主导航">
+        <p class="nav-label">发现</p>
+        <a class="nav-item" data-route="home" href="#/home">
+          <svg class="ico" viewBox="0 0 24 24" width="20" height="20"><path d="M4 10.6 12 4l8 6.6V19a1.5 1.5 0 0 1-1.5 1.5h-3.8v-5.3H9.3v5.3H5.5A1.5 1.5 0 0 1 4 19z"/></svg>
           <span>首页</span>
-        </button>
-        <button type="button" class="nav-item" data-view="search" id="navSearch">
-          <svg class="icon-svg" viewBox="0 0 24 24" width="21" height="21"><path d="M10.75 4.75a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15.5 15.5 20 20"/></svg>
+        </a>
+        <a class="nav-item" data-route="search" href="#/search">
+          <svg class="ico" viewBox="0 0 24 24" width="20" height="20"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.6 15.6 4.6 4.6"/></svg>
           <span>搜索</span>
-        </button>
-        <button type="button" class="nav-item" data-view="library" id="navLibrary">
-          <svg class="icon-svg" viewBox="0 0 24 24" width="21" height="21"><path d="M7 4.75h11.5A1.75 1.75 0 0 1 20.25 6.5v11.5A1.75 1.75 0 0 1 18.5 19.75H7A2.25 2.25 0 0 1 4.75 17.5V7A2.25 2.25 0 0 1 7 4.75zM4.75 8.5h15.5M8.75 12h7M8.75 15.5h4"/></svg>
-          <span>播放列表</span>
-        </button>
+        </a>
+        <a class="nav-item" data-route="charts" href="#/charts">
+          <svg class="ico" viewBox="0 0 24 24" width="20" height="20"><path d="M5 20V12M10 20V5M15 20v-9M20 20v-5"/></svg>
+          <span>排行榜</span>
+        </a>
+        <p class="nav-label">我的音乐</p>
+        <a class="nav-item" data-route="favorites" href="#/favorites">
+          <svg class="ico" viewBox="0 0 24 24" width="20" height="20"><path d="m12 4.2 2.35 4.77 5.27.77-3.81 3.71.9 5.25L12 16.22 7.29 18.7l.9-5.25-3.81-3.71 5.27-.77z"/></svg>
+          <span>我的收藏</span><em class="nav-count" id="favCount"></em>
+        </a>
+        <a class="nav-item" data-route="recent" href="#/recent">
+          <svg class="ico" viewBox="0 0 24 24" width="20" height="20"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg>
+          <span>最近播放</span><em class="nav-count" id="recentCount"></em>
+        </a>
+        <a class="nav-item" data-route="queue" href="#/queue">
+          <svg class="ico" viewBox="0 0 24 24" width="20" height="20"><path d="M4 6.5h11M4 11.5h11M4 16.5h7"/><path d="M17.5 13.5v6.5" /><circle cx="15.6" cy="19.6" r="1.9"/><path d="M17.5 13.5 21 12.6"/></svg>
+          <span>播放队列</span><em class="nav-count" id="queueCount"></em>
+        </a>
       </nav>
 
-      <div class="sidebar-card">
-        <div class="sidebar-card-title">你的音乐库</div>
-        <p class="sidebar-card-desc">搜索歌曲并加入列表，即可在此快速播放。</p>
-        <div class="queue-mini" id="queueList"></div>
-        <button type="button" class="btn-ghost" id="clearQueue">清空列表</button>
-      </div>
-
+      <button type="button" class="sidebar-now" id="sidebarNow" hidden>
+        <img id="sidebarNowCover" alt="" />
+        <span class="sidebar-now-meta">
+          <small>正在播放</small>
+          <strong id="sidebarNowTitle">—</strong>
+        </span>
+        <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
+      </button>
     </aside>
 
-    <div class="main-wrap">
-      <header class="topbar">
-        <div class="top-controls">
-          <button type="button" class="circle-btn" id="btnBackHist" title="返回" aria-label="返回">
-            <svg class="icon-svg" viewBox="0 0 24 24" width="17" height="17"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>
+    <div class="main" id="mainScroll">
+      <header class="topbar" id="topbar">
+        <div class="hist-btns">
+          <button type="button" class="glass-circle" id="btnBackHist" title="返回" aria-label="返回">
+            <svg class="ico" viewBox="0 0 24 24" width="18" height="18"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>
           </button>
-          <button type="button" class="circle-btn" id="btnFwdHist" title="前进" aria-label="前进" disabled>
-            <svg class="icon-svg" viewBox="0 0 24 24" width="17" height="17"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg>
+          <button type="button" class="glass-circle" id="btnFwdHist" title="前进" aria-label="前进">
+            <svg class="ico" viewBox="0 0 24 24" width="18" height="18"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg>
           </button>
         </div>
 
-        <form class="search-box" id="searchForm" autocomplete="off">
-          <svg class="search-ico icon-svg" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M10.75 4.75a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15.5 15.5 20 20"/></svg>
-          <input type="search" id="searchInput" name="q" placeholder="想听什么？搜索歌曲、歌手" enterkeyhint="search" required />
-          <button type="submit" class="search-submit" id="searchSubmit" aria-label="提交搜索">
-            <span class="search-submit-label">搜索</span>
-            <span class="search-submit-spinner" aria-hidden="true"></span>
-          </button>
+        <form class="search-field glass" id="searchForm" role="search" autocomplete="off">
+          <svg class="ico" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.6 15.6 4.6 4.6"/></svg>
+          <input type="search" id="searchInput" name="q" placeholder="搜索歌曲、歌手、专辑" enterkeyhint="search" />
+          <span class="search-spinner" id="searchSpinner" aria-hidden="true"></span>
+          <kbd class="search-kbd" aria-hidden="true">/</kbd>
         </form>
 
-        <div class="topbar-right">
-          <span class="current-source-badge src-tx" id="sourcePill" title="当前搜索音源">QQ音乐</span>
+        <div class="source-switch glass" id="sourceTabs" role="tablist" aria-label="搜索平台">
+          <span class="source-thumb" aria-hidden="true"></span>
+          <button type="button" class="source-tab" data-source="wy" role="tab">网易云</button>
+          <button type="button" class="source-tab" data-source="tx" role="tab">QQ</button>
+          <button type="button" class="source-tab" data-source="kw" role="tab">酷我</button>
+          <button type="button" class="source-tab" data-source="kg" role="tab">酷狗</button>
         </div>
       </header>
 
-      <div class="source-bar" aria-label="切换音乐平台">
-        <div class="source-bar-inner">
-          <div class="source-bar-label">
-            <svg class="icon-svg" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-            <span>音乐平台</span>
-          </div>
-          <div class="source-tabs" id="sourceTabs" role="tablist" aria-label="选择音乐平台">
-            <button type="button" class="chip-tab active" data-source="tx" role="tab" aria-selected="true" title="QQ音乐">
-              <span class="chip-dot tx"></span>QQ音乐
-            </button>
-            <button type="button" class="chip-tab" data-source="wy" role="tab" aria-selected="false" title="网易云音乐">
-              <span class="chip-dot wy"></span>网易
-            </button>
-            <button type="button" class="chip-tab" data-source="kw" role="tab" aria-selected="false" title="酷我音乐">
-              <span class="chip-dot kw"></span>酷我
-            </button>
-            <button type="button" class="chip-tab" data-source="kg" role="tab" aria-selected="false" title="酷狗音乐">
-              <span class="chip-dot kg"></span>酷狗
-            </button>
-          </div>
-          <p class="source-hint" id="sourceHint">当前：QQ · 点击切换平台后重新搜索</p>
-        </div>
-      </div>
-
-      <main class="content" id="mainContent">
-        <section class="hero" id="heroSection">
-          <div class="hero-bg" id="ambientCover"></div>
-          <div class="hero-inner">
-            <div class="hero-cover-wrap">
-              <img id="coverArt" class="hero-cover" alt="封面" src="" />
-            </div>
-            <div class="hero-meta">
-              <span class="hero-type" id="npSource">单曲</span>
-              <h1 id="npTitle">欢迎使用 linjioujiou Web Music Player</h1>
-              <p class="hero-sub" id="npArtist">搜索并播放你喜欢的音乐 · 多音源在线解析</p>
-              <div class="hero-actions">
-                <button type="button" class="btn-green" id="btnHeroPlay" data-playing="false" aria-label="播放">
-                  <svg class="hero-ico hero-play icon-svg" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M9.25 6.25 18 12l-8.75 5.75z"/></svg>
-                  <svg class="hero-ico hero-pause icon-svg" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M9.5 5.75v12.5M14.5 5.75v12.5"/></svg>
-                  <span class="hero-play-text">播放</span>
-                </button>
-                <span class="pill src-tx" id="heroSourcePill">QQ音乐</span>
-                <span class="count-badge" id="queueCount">0</span>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="section">
-          <div class="section-head">
-            <div>
-              <h2 id="resultsTitle">精选推荐</h2>
-              <p class="section-sub" id="resultsMeta" role="status" aria-live="polite">输入关键词开始搜索，结果会显示在这里</p>
-            </div>
-          </div>
-
-          <div class="table-head" aria-hidden="true">
-            <span class="c-idx">#</span>
-            <span class="c-title">标题</span>
-            <span class="c-album">专辑</span>
-            <span class="c-dur">时长</span>
-            <span class="c-act"></span>
-          </div>
-          <div class="song-list" id="songList"></div>
-
-          <div class="empty-state" id="emptyState">
-            <div class="empty-icon">♪</div>
-            <h3>开始搜索音乐</h3>
-            <p>试试「周杰伦」「海阔天空」，或点击上方切换 QQ / 酷我 平台</p>
-          </div>
-          <div class="loading" id="loading" hidden style="display:none">
-            <div class="spinner"></div>
-            <span>正在搜索...</span>
-          </div>
-        </section>
-
-
-      </main>
+      <main class="view" id="view" tabindex="-1" aria-live="polite"></main>
     </div>
   </div>
 
-  <footer class="player" id="playerBar">
-    <button type="button" class="player-left player-open-detail" id="btnOpenDetail" title="打开播放详情" aria-label="打开播放详情">
-      <img id="miniCover" class="player-cover" alt="" />
+  <footer class="player glass" id="playerBar">
+    <div class="player-left">
+      <button type="button" class="player-art" id="btnOpenDetail" title="打开播放页" aria-label="打开播放页">
+        <img id="miniCover" alt="" />
+        <span class="player-art-hint" aria-hidden="true">
+          <svg class="ico" viewBox="0 0 24 24" width="18" height="18"><path d="M8 10.5 12 6.5l4 4M8 17.5l4-4 4 4"/></svg>
+        </span>
+      </button>
       <div class="player-meta">
         <div id="miniTitle" class="player-title">未在播放</div>
-        <div id="miniArtist" class="player-artist">—</div>
+        <div id="miniArtist" class="player-artist">选一首歌开始聆听</div>
       </div>
-      <span class="open-chevron" aria-hidden="true">
-        <svg class="icon-svg" viewBox="0 0 24 24" width="17" height="17"><path d="M6 14.5 12 8.5l6 6"/></svg>
-      </span>
-    </button>
+      <button type="button" class="icon-btn fav-btn" id="btnFav" title="收藏" aria-label="收藏" aria-pressed="false">
+        <svg class="icon-fav-off" viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M5.588,21.649C6.109,22.045 6.744,21.924 7.440,21.414L12.006,18.061L16.561,21.414C17.267,21.924 17.901,22.045 18.423,21.649C18.933,21.264 19.034,20.620 18.761,19.818L16.953,14.462L21.558,11.168C22.254,10.669 22.560,10.093 22.354,9.479C22.143,8.866 21.570,8.576 20.713,8.586L15.077,8.624L13.361,3.236C13.093,2.414 12.646,1.955 12.006,1.955C11.360,1.955 10.913,2.414 10.649,3.236L8.935,8.624L3.292,8.586C2.442,8.576 1.863,8.866 1.657,9.474C1.440,10.093 1.753,10.669 2.453,11.168L7.052,14.462L5.246,19.818C4.972,20.620 5.078,21.264 5.588,21.649ZM7.682,18.779C7.668,18.761 7.665,18.752 7.677,18.703L9.250,14.410C9.463,13.817 9.437,13.548 8.866,13.172L5.070,10.624C5.037,10.604 5.024,10.585 5.030,10.566C5.036,10.542 5.056,10.537 5.100,10.537L9.666,10.698C10.296,10.714 10.551,10.568 10.715,9.952L11.962,5.559C11.974,5.515 11.987,5.499 12.006,5.499C12.025,5.499 12.037,5.515 12.050,5.559L13.291,9.952C13.461,10.568 13.710,10.714 14.346,10.698L18.917,10.537C18.960,10.537 18.979,10.542 18.986,10.566C18.992,10.585 18.978,10.598 18.947,10.624L15.145,13.178C14.580,13.554 14.548,13.817 14.756,14.410L16.328,18.703C16.346,18.752 16.343,18.761 16.329,18.779C16.310,18.796 16.292,18.784 16.260,18.764L12.668,15.932C12.157,15.540 11.850,15.540 11.344,15.932L7.746,18.764C7.714,18.784 7.695,18.796 7.682,18.779Z"/></svg>
+        <svg class="icon-fav-on" viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M5.588,21.649C6.109,22.045 6.744,21.924 7.440,21.414L12.006,18.061L16.561,21.414C17.267,21.924 17.901,22.045 18.423,21.649C18.933,21.264 19.034,20.620 18.761,19.818L16.953,14.462L21.558,11.168C22.254,10.669 22.560,10.093 22.354,9.479C22.143,8.866 21.570,8.586 20.713,8.586L15.077,8.586L13.361,3.236C13.093,2.414 12.646,1.955 12.006,1.955C11.360,1.955 10.913,2.414 10.649,3.236L8.935,8.586L3.292,8.586C2.442,8.586 1.863,8.866 1.657,9.474C1.440,10.093 1.753,10.669 2.453,11.168L7.052,14.462L5.246,19.818C4.972,20.620 5.078,21.264 5.588,21.649Z"/></svg>
+      </button>
+    </div>
 
     <div class="player-center">
       <div class="player-controls">
-        <button type="button" class="pbtn" id="btnMode" title="顺序播放" aria-label="播放模式">
-          <svg class="icon-svg" viewBox="0 0 24 24" width="16" height="16"><path d="M4 6.25h10.5M4 12h10.5M4 17.75h6.5M17.5 7.75v8.5l5-4.25z"/></svg>
+        <button type="button" class="icon-btn" id="btnMode" title="顺序播放" aria-label="播放模式">
+          <svg class="ico" viewBox="0 0 24 24" width="18" height="18"><path d="M4 6.25h10.5M4 12h10.5M4 17.75h6.5M17.5 7.75v8.5l5-4.25z"/></svg>
         </button>
-        <button type="button" class="pbtn" id="btnPrev" title="上一首" aria-label="上一首">
-          <svg class="icon-svg" viewBox="0 0 24 24" width="17" height="17"><path d="M7.25 5.75v12.5M17.75 6.75v10.5L9.5 12z"/></svg>
+        <button type="button" class="icon-btn skip-btn" id="btnPrev" title="上一首" aria-label="上一首">
+          <svg viewBox="0 0 39 34" width="24" height="21" fill="currentColor"><path d="M17.6881,28.0396C17.1683,28.0396 16.6782,27.8614 16.099,27.5198L1.4703,19.0396C0.5644,18.5198 0,17.9703 0,17.0198C0,16.0545 0.5644,15.5198 1.4703,15L16.099,6.5198C16.6782,6.1782 17.1683,6 17.6881,6C18.6238,6 19.5149,6.698 19.5149,8.0644L19.5149,16.6188C19.6485,15.9059 20.1832,15.4455 20.9406,15L35.5842,6.5198C36.1485,6.1782 36.6386,6 37.1733,6C38.1089,6 39,6.698 39,8.0644L39,25.9752C39,27.3416 38.1089,28.0396 37.1733,28.0396C36.6386,28.0396 36.1485,27.8614 35.5842,27.5198L20.9406,19.0396C20.1832,18.5941 19.6485,18.1337 19.5149,17.4208L19.5149,25.9752C19.5149,27.3416 18.6238,28.0396 17.6881,28.0396Z"/></svg>
         </button>
-        <button type="button" class="pbtn play" id="btnPlay" title="播放" aria-label="播放" data-playing="false">
-          <svg class="icon-play icon-svg" viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M9.5 6.25 18.25 12 9.5 17.75z"/></svg>
-          <svg class="icon-pause icon-svg" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M9.5 5.75v12.5M14.5 5.75v12.5"/></svg>
+        <button type="button" class="play-btn" id="btnPlay" title="播放" aria-label="播放" data-playing="false">
+          <svg class="icon-play" viewBox="2 0 38 38" width="20" height="20" fill="currentColor"><path d="M7.5776,36C5.619,36 4.1567,34.6943 4,32.5008L4,5.4992C4.1567,3.3057 5.619,2 7.5776,2C8.5438,2 9.2227,2.2873 10.3195,2.8618L35.1536,15.5269C36.9293,16.4409 38,17.3287 38,19C38,20.6713 36.9293,21.5591 35.1536,22.4731L10.3195,35.1382C9.2227,35.7127 8.5438,36 7.5776,36Z"/></svg>
+          <svg class="icon-pause" viewBox="0 -0.5 32 33" width="19" height="19" fill="currentColor"><path d="M25.091,31.981L20.667,31.981C18.979,31.981 18.086,31.091 18.086,29.388L18.086,2.554C18.086,0.774 18.979,-0.019 20.667,-0.019L25.091,-0.019C26.779,-0.019 27.671,0.851 27.671,2.554L27.671,29.388C27.671,31.091 26.779,31.981 25.091,31.981ZM10.985,31.981L6.581,31.981C4.873,31.981 4,31.091 4,29.388L4,2.554C4,0.774 4.873,-0.019 6.581,-0.019L10.985,-0.019C12.692,-0.019 13.585,0.851 13.585,2.554L13.585,29.388C13.585,31.091 12.692,31.981 10.985,31.981Z"/></svg>
         </button>
-        <button type="button" class="pbtn" id="btnNext" title="下一首" aria-label="下一首">
-          <svg class="icon-svg" viewBox="0 0 24 24" width="17" height="17"><path d="M16.75 5.75v12.5M6.25 6.75v10.5L14.5 12z"/></svg>
+        <button type="button" class="icon-btn skip-btn" id="btnNext" title="下一首" aria-label="下一首">
+          <svg viewBox="0 0 39 34" width="24" height="21" fill="currentColor"><path d="M21.3119,28.0396C21.8317,28.0396 22.3218,27.8614 22.901,27.5198L37.5297,19.0396C38.4356,18.5198 39,17.9703 39,17.0198C39,16.0545 38.4356,15.5198 37.5297,15L22.901,6.5198C22.3218,6.1782 21.8317,6 21.3119,6C20.3762,6 19.4851,6.698 19.4851,8.0644L19.4851,16.6188C19.3515,15.9059 18.8168,15.4455 18.0594,15L3.4158,6.5198C2.8515,6.1782 2.3614,6 1.8267,6C0.8911,6 0,6.698 0,8.0644L0,25.9752C0,27.3416 0.8911,28.0396 1.8267,28.0396C2.3614,28.0396 2.8515,27.8614 3.4158,27.5198L18.0594,19.0396C18.8168,18.5941 19.3515,18.1337 19.4851,17.4208L19.4851,25.9752C19.4851,27.3416 20.3762,28.0396 21.3119,28.0396Z"/></svg>
         </button>
-        <span class="mini-eq" id="miniEq" aria-hidden="true"><i></i><i></i><i></i></span>
+        <button type="button" class="icon-btn" id="btnLyrics" title="歌词" aria-label="歌词">
+          <svg viewBox="0 0 28 28" width="21" height="21" fill="currentColor"><path d="M14.4,12.2c0,-1.1 0.8,-1.9 2,-1.9c1.3,0 2.1,1 2.1,2.4c0,2 -1.7,3.2 -2.7,3.2c-0.3,0 -0.5,-0.2 -0.5,-0.4c0,-0.2 0.1,-0.4 0.4,-0.4c0.8,-0.2 1.4,-0.7 1.7,-1.4h-0.2c-0.2,0.3 -0.6,0.4 -1.1,0.4C15.1,14 14.4,13.2 14.4,12.2zM9.5,12.2c0,-1.1 0.8,-1.9 2,-1.9c1.3,0 2.1,1 2.1,2.4c0,2 -1.7,3.2 -2.7,3.2c-0.3,0 -0.5,-0.2 -0.5,-0.4c0,-0.2 0.1,-0.4 0.4,-0.4c0.8,-0.2 1.5,-0.7 1.7,-1.4h-0.2c-0.2,0.3 -0.6,0.4 -1.1,0.4C10.2,14 9.5,13.2 9.5,12.2zM10.4,21.4l2.8,-2.7c0.6,-0.6 0.9,-0.7 1.6,-0.7h4.6c1.3,0 2.1,-0.8 2.1,-2.1V9.4c0,-1.4 -0.8,-2.1 -2.1,-2.1H8.5C7.2,7.3 6.4,8 6.4,9.4v6.5c0,1.3 0.8,2.1 2.1,2.1h1c0.6,0 0.9,0.3 0.9,0.9V21.4zM9.9,24c-0.9,0 -1.5,-0.6 -1.5,-1.6v-2H7.9C5.4,20.3 4,19 4,16.5V9c0,-2.5 1.5,-4 4.1,-4h11.8C22.5,5 24,6.4 24,9v7.6c0,2.5 -1.5,3.8 -4.1,3.8h-5.1l-3.1,2.7C11,23.7 10.5,24 9.9,24z"/></svg>
+        </button>
       </div>
       <div class="player-timeline">
         <span id="curTime">0:00</span>
-        <input type="range" id="seekBar" min="0" max="1000" value="0" aria-label="进度" />
+        <input type="range" class="range" id="seekBar" min="0" max="1000" value="0" aria-label="播放进度" />
         <span id="durTime">0:00</span>
       </div>
     </div>
 
     <div class="player-right">
-      <label class="quality">
-        <select id="qualitySelect" title="音质"></select>
+      <label class="quality-pill" title="音质">
+        <select id="qualitySelect" aria-label="音质"></select>
       </label>
-      <button type="button" class="pbtn" id="btnMute" title="静音" aria-label="静音">
-        <svg class="vol-on icon-svg" viewBox="0 0 24 24" width="17" height="17"><path d="M4 9.75h2.75L11 5.75v12.5L6.75 14.25H4zM14.75 9.5a3.75 3.75 0 0 1 0 5M17.5 7.25a7 7 0 0 1 0 9.5"/></svg>
-        <svg class="vol-off icon-svg" viewBox="0 0 24 24" width="17" height="17" hidden><path d="M4 9.75h2.75L11 5.75v12.5L6.75 14.25H4zM15.5 10l4.5 4M20 10l-4.5 4"/></svg>
+      <button type="button" class="icon-btn" id="btnQueue" title="播放队列" aria-label="播放队列">
+        <svg viewBox="0 0 28 28" width="21" height="21" fill="currentColor"><path d="M22.8,18.5c0.7,0 1.2,0.5 1.2,1.2c0,0.7 -0.5,1.2 -1.2,1.2H10.1c-0.7,0 -1.2,-0.5 -1.2,-1.2c0,-0.7 0.5,-1.2 1.2,-1.2H22.8zM5.5,21.2c-0.9,0 -1.5,-0.7 -1.5,-1.5c0,-0.8 0.7,-1.5 1.5,-1.5c0.8,0 1.5,0.7 1.5,1.5C7,20.5 6.4,21.2 5.5,21.2zM22.8,12.4c0.7,0 1.2,0.5 1.2,1.2c0,0.7 -0.5,1.2 -1.2,1.2H10.1c-0.7,0 -1.2,-0.5 -1.2,-1.2c0,-0.7 0.5,-1.2 1.2,-1.2H22.8zM5.5,15.1c-0.8,0 -1.5,-0.7 -1.5,-1.5c0,-0.9 0.7,-1.5 1.5,-1.5c0.8,0 1.5,0.7 1.5,1.5C7,14.4 6.4,15.1 5.5,15.1zM22.8,6.3c0.7,0 1.2,0.5 1.2,1.2c0,0.7 -0.5,1.2 -1.2,1.2H10.1c-0.7,0 -1.2,-0.5 -1.2,-1.2c0,-0.7 0.5,-1.2 1.2,-1.2H22.8zM5.5,9C4.7,9 4,8.3 4,7.5C4,6.7 4.7,6 5.5,6C6.4,6 7,6.7 7,7.5C7,8.3 6.4,9 5.5,9z"/></svg>
       </button>
-      <input type="range" id="volBar" min="0" max="100" value="80" aria-label="音量" />
+      <div class="vol">
+        <button type="button" class="icon-btn" id="btnMute" title="静音" aria-label="静音">
+          <svg class="vol-on" viewBox="0 0 24 24" width="19" height="19" fill="currentColor"><path d="M9.66,19.12c0.56,0 0.99,-0.41 0.99,-0.98V5.92c0,-0.56 -0.43,-1.03 -1.01,-1.03 -0.41,0 -0.68,0.17 -1.14,0.61l-3.34,3.11s-0.1,0.07 -0.16,0.07h-2.23c-1.17,0 -1.77,0.6 -1.77,1.86v2.94c0,1.25 0.6,1.86 1.77,1.86h2.23c0.06,0 0.12,0.02 0.16,0.06l3.34,3.17c0.42,0.39 0.75,0.55 1.16,0.55Z"/><path d="M16.44,17.48c0.34,0.22 0.75,0.15 1,-0.2 1.02,-1.41 1.61,-3.33 1.61,-5.29s-0.58,-3.89 -1.61,-5.29c-0.24,-0.36 -0.66,-0.43 -1,-0.2 -0.34,0.22 -0.4,0.65 -0.13,1.03 0.84,1.2 1.32,2.82 1.32,4.46s-0.5,3.25 -1.32,4.46c-0.25,0.38 -0.2,0.8 0.13,1.03Z"/><path d="M13.38,15.42c0.3,0.2 0.73,0.14 0.98,-0.21 0.61,-0.81 0.97,-2.01 0.97,-3.21s-0.36,-2.39 -0.97,-3.21c-0.24,-0.36 -0.67,-0.42 -0.98,-0.2 -0.37,0.25 -0.43,0.7 -0.14,1.08 0.43,0.58 0.67,1.46 0.67,2.34s-0.25,1.75 -0.67,2.34c-0.27,0.39 -0.22,0.82 0.14,1.09Z"/></svg>
+          <svg class="vol-off" viewBox="0 0 24 24" width="19" height="19" fill="currentColor" hidden><path d="M9.66,19.12c0.56,0 0.99,-0.41 0.99,-0.98V5.92c0,-0.56 -0.43,-1.03 -1.01,-1.03 -0.41,0 -0.68,0.17 -1.14,0.61l-3.34,3.11s-0.1,0.07 -0.16,0.07h-2.23c-1.17,0 -1.77,0.6 -1.77,1.86v2.94c0,1.25 0.6,1.86 1.77,1.86h2.23c0.06,0 0.12,0.02 0.16,0.06l3.34,3.17c0.42,0.39 0.75,0.55 1.16,0.55Z"/><path d="M14.2 9.2l5.6 5.6M19.8 9.2l-5.6 5.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>
+        </button>
+        <input type="range" class="range" id="volBar" min="0" max="100" value="80" aria-label="音量" />
+      </div>
     </div>
   </footer>
-
 
   <!-- Apple Music / Sonify–style Now Playing Detail -->
   <div class="np-sheet" id="npSheet" data-pane="lyrics" hidden aria-hidden="true">
@@ -351,8 +312,9 @@
       </aside>
     </div>
   </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   <audio id="audio" preload="metadata"></audio>
-  <script src="/js/app.js?v=am-controls3" type="module"></script>
+  <script src="/js/app.js?v=sonify-ui1" type="module"></script>
 </body>
 </html>
