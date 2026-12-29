@@ -104,55 +104,166 @@ async function searchWy(keyword, limit) {
   });
 }
 
-async function searchTx(keyword, limit) {
-  const headers = { Referer: 'https://y.qq.com/' };
-  const urls = [
-    `https://c.y.qq.com/soso/fcgi-bin/client_search_cp?ct=24&qqmusic_ver=1298&new_json=1&remoteplace=txt.yqq.song` +
-      `&searchid=${Date.now()}&t=0&aggr=1&cr=1&catZhida=1&lossless=0&flag_qc=0&p=1&n=${limit}` +
-      `&w=${encodeURIComponent(keyword)}&g_tk=5381&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0`,
-    `https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp?g_tk=5381&uin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=h5&needNewCode=1&w=${encodeURIComponent(keyword)}&zhidaqu=1&catZhida=1&t=0&flag=1&ie=utf-8&sem=1&aggr=0&perpage=${limit}&n=${limit}&p=1&remoteplace=txt.mqq.all`,
-  ];
+const TX_SIGN_PART1 = [23, 14, 6, 36, 16, 40, 7, 19];
+const TX_SIGN_PART2 = [16, 1, 32, 12, 19, 27, 8, 5];
+const TX_SIGN_SCRAMBLE = [
+  89, 39, 179, 150, 218, 82, 58, 252, 177, 52,
+  186, 123, 120, 64, 242, 133, 143, 161, 121, 179,
+];
 
+async function txZzcSign(text) {
+  const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(text));
+  const hash = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const part1 = TX_SIGN_PART1.map((idx) => hash[idx] || '').join('');
+  const part2 = TX_SIGN_PART2.map((idx) => hash[idx] || '').join('');
+  const part3 = TX_SIGN_SCRAMBLE.map((v, i) => v ^ parseInt(hash.slice(i * 2, i * 2 + 2), 16));
+  const b64 = btoa(String.fromCharCode(...part3)).replace(/[\\/+=]/g, '');
+  return `zzc${part1}${b64}${part2}`.toLowerCase();
+}
+
+function txSearchId() {
+  let guid = '';
+  for (let i = 0; i < 32; i++) guid += Math.floor(Math.random() * 16).toString(16);
+  return guid.toUpperCase() + String(Math.floor(Math.random() * 100000)).padStart(5, '0');
+}
+
+async function searchTxMusicu(keyword, limit) {
+  const payload = {
+    comm: {
+      _channelid: '0',
+      _os_version: '6.2.9200-2',
+      ct: '19',
+      cv: '2151',
+      guid: '1F70E520B2EAA7D25E11760783C53CA9',
+      patch: '118',
+      psrf_access_token_expiresAt: 0,
+      psrf_qqaccess_token: '',
+      psrf_qqopenid: '',
+      psrf_qqunionid: '',
+      tmeAppID: 'qqmusic',
+      tmeLoginType: 0,
+      uin: '0',
+      wid: '7223299733393904640',
+    },
+    'music.search.SearchCgiService': {
+      module: 'music.search.SearchCgiService',
+      method: 'DoSearchForQQMusicDesktop',
+      param: {
+        grp: 1,
+        num_per_page: limit,
+        page_num: 1,
+        query: keyword,
+        remoteplace: 'txt.newclient.top',
+        search_type: 0,
+        searchid: txSearchId(),
+      },
+    },
+  };
+  const bodyStr = JSON.stringify(payload);
+  const sign = await txZzcSign(bodyStr);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch(`https://u.y.qq.com/cgi-bin/musics.fcg?sign=${sign}`, {
+      method: 'POST',
+      headers: {
+        'User-Agent': 'QQMusic 14090508(android 12)',
+        'Content-Type': 'application/json',
+        Referer: 'https://y.qq.com/',
+      },
+      body: bodyStr,
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const req = data?.['music.search.SearchCgiService'] ?? data?.req;
+    if (data?.code !== 0 || req?.code !== 0) {
+      throw new Error(`QQ搜索返回异常 (${data?.code}/${req?.code})`);
+    }
+    return req?.data?.body?.song?.list || [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function searchTx(keyword, limit) {
   let list = [];
   let lastErr;
-  for (const url of urls) {
+
+  for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const data = await fetchJson(url, headers);
-      list = data?.data?.song?.list || data?.data?.song?.itemlist || [];
+      list = await searchTxMusicu(keyword, limit);
       if (list.length) break;
     } catch (e) {
       lastErr = e;
     }
   }
+
+  // Fallback to smartbox_new if desktop RPC returns empty
+  if (!list.length) {
+    try {
+      const smartUrl =
+        `https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?is_xml=0&key=${encodeURIComponent(keyword)}` +
+        `&g_tk=5381&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0`;
+      const data = await fetchJson(smartUrl, { Referer: 'https://y.qq.com/' });
+      const items = data?.data?.song?.itemlist || [];
+      if (items.length) {
+        return items.slice(0, limit).map((s) => ({
+          id: s.mid || String(s.id || ''),
+          songmid: s.mid || String(s.id || ''),
+          hash: null,
+          title: s.name || '未知歌曲',
+          artist: s.singer || '未知歌手',
+          album: '',
+          duration: 0,
+          artwork: '',
+          types: [{ type: '128k' }, { type: '320k' }],
+          source: 'tx',
+          sourceLabel: SOURCE_LABELS.tx,
+        }));
+      }
+    } catch (e) {
+      lastErr = lastErr || e;
+    }
+  }
+
   if (!list.length && lastErr) throw lastErr;
 
-  return list.map((s) => {
-    const mid = s.mid || s.songmid || '';
-    const artists = (s.singer || []).map((a) => a.name).filter(Boolean).join(' / ');
-    const albumMid = s.album?.mid || s.albummid || '';
-    const artwork = albumMid
-      ? `https://y.gtimg.cn/music/photo_new/T002R800x800M000${albumMid}.jpg`
-      : '';
-    const file = s.file || {};
-    const types = [];
-    if (Number(file.size_128mp3) > 0) types.push({ type: '128k', size: Number(file.size_128mp3) });
-    if (Number(file.size_320mp3) > 0) types.push({ type: '320k', size: Number(file.size_320mp3) });
-    if (Number(file.size_flac) > 0) types.push({ type: 'flac', size: Number(file.size_flac) });
-    if (Number(file.size_hires) > 0) types.push({ type: 'flac24bit', size: Number(file.size_hires) });
-    return {
-      id: mid,
-      songmid: mid,
-      hash: null,
-      title: s.name || s.songname || '未知歌曲',
-      artist: artists || '未知歌手',
-      album: s.album?.name || s.albumname || '',
-      duration: s.interval || 0,
-      artwork,
-      types,
-      source: 'tx',
-      sourceLabel: SOURCE_LABELS.tx,
-    };
-  });
+  return list
+    .filter((s) => s.mid || s.songmid)
+    .map((s) => {
+      const mid = s.mid || s.songmid || '';
+      const artists = (s.singer || []).map((a) => a.name).filter(Boolean).join(' / ');
+      const albumMid = s.album?.mid || s.albummid || '';
+      const singerMid = s.singer?.[0]?.mid || '';
+      const artwork = albumMid && albumMid !== '空'
+        ? `https://y.gtimg.cn/music/photo_new/T002R800x800M000${albumMid}.jpg`
+        : singerMid
+          ? `https://y.gtimg.cn/music/photo_new/T001R500x500M000${singerMid}.jpg`
+          : '';
+      const file = s.file || {};
+      const types = [];
+      if (Number(file.size_128mp3) > 0) types.push({ type: '128k', size: Number(file.size_128mp3) });
+      if (Number(file.size_320mp3) > 0) types.push({ type: '320k', size: Number(file.size_320mp3) });
+      if (Number(file.size_flac) > 0) types.push({ type: 'flac', size: Number(file.size_flac) });
+      if (Number(file.size_hires) > 0) types.push({ type: 'flac24bit', size: Number(file.size_hires) });
+      if (!types.length) types.push({ type: '128k' }, { type: '320k' });
+      return {
+        id: mid,
+        songmid: mid,
+        hash: null,
+        title: s.title || s.name || s.songname || '未知歌曲',
+        artist: artists || '未知歌手',
+        album: s.album?.name || s.albumname || '',
+        duration: s.interval || 0,
+        artwork,
+        types,
+        source: 'tx',
+        sourceLabel: SOURCE_LABELS.tx,
+      };
+    });
 }
 
 async function searchKw(keyword, limit) {
