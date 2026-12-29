@@ -20,6 +20,8 @@ const RECENT_KEY = 'lx-web-recent-v1';
 const QUALITY_KEY = 'lx-web-quality';
 const VOLUME_KEY = 'lx-web-volume';
 const THEME_KEY = 'lx-web-theme';
+const ROOM_UID_KEY = 'lx-room-uid-v1';
+const ROOM_NAME_KEY = 'lx-room-name-v1';
 
 const VINYL_TINTS = [
   { cls: 'tint-0', tint: 'var(--vinyl-persimmon)', deep: 'var(--vinyl-persimmon-deep)' },
@@ -103,6 +105,16 @@ const state = {
   homeData: null,
   toplistsAll: null,
   cache: new Map(),
+  room: {
+    code: '',
+    rev: 0,
+    members: [],
+    messages: [],
+    playback: null,
+    needsAutoplayUnlock: false,
+    uid: '',
+    name: '',
+  },
 };
 
 const audio = $('#audio');
@@ -119,6 +131,9 @@ const els = {
   favCount: $('#favCount'),
   recentCount: $('#recentCount'),
   queueCount: $('#queueCount'),
+  roomNavBadge: $('#roomNavBadge'),
+  roomStatusPill: $('#roomStatusPill'),
+  roomPillText: $('#roomPillText'),
   sidebarNow: $('#sidebarNow'),
   sidebarNowCover: $('#sidebarNowCover'),
   sidebarNowTitle: $('#sidebarNowTitle'),
@@ -201,6 +216,9 @@ let searchRequestId = 0;
 let playbackRequestId = 0;
 let cancelActivePlayback = null;
 let renderSeq = 0;
+let roomPollTimer = null;
+let roomApplyingRemote = false;
+let roomSyncTimer = null;
 
 /* =========================================================
    UTILITIES & STORAGE
@@ -813,20 +831,35 @@ async function playCurrent(options = {}) {
         if (resumeAt > 0 && Number.isFinite(audio.duration)) {
           audio.currentTime = Math.min(resumeAt, Math.max(0, audio.duration - 1));
         }
-        state.playing = true;
+        if (options.autoPlay === false) {
+          audio.pause();
+        }
+        state.playing = !audio.paused;
         pushRecent(song);
         syncQualityBadge(actualQuality);
         updatePlayUI();
+        if (!options.fromRoom && !roomApplyingRemote && state.room.code) {
+          pushRoomPlayback(`${state.room.name} 切换到了《${song.title}》`);
+        }
         const downgraded = actualQuality !== selectedQuality;
-        toast(
-          downgraded
-            ? `已自动降级至 ${QUALITY_LABELS[actualQuality] || actualQuality}`
-            : `正在播放 · ${QUALITY_LABELS[actualQuality] || actualQuality}`,
-          2200
-        );
+        if (!options.fromRoom) {
+          toast(
+            downgraded
+              ? `已自动降级至 ${QUALITY_LABELS[actualQuality] || actualQuality}`
+              : `正在播放 · ${QUALITY_LABELS[actualQuality] || actualQuality}`,
+            2200
+          );
+        }
         return;
       } catch (err) {
         if (err?.name === 'AbortError' || requestId !== playbackRequestId) return;
+        if (err?.name === 'NotAllowedError' && options.fromRoom) {
+          state.room.needsAutoplayUnlock = true;
+          updatePlayUI();
+          if (state.route.name === 'room') refreshRoomUIOnly();
+          toast('浏览器限制了自动播放，请点击“同步播放”', 3600);
+          return;
+        }
         lastError = err;
         if (candidateLoaded || !previousPlayback) {
           audio.pause();
@@ -885,6 +918,9 @@ function addToQueue(song, playNow = false) {
     saveQueue();
     renderSheetQueue();
     toast('已加入播放队列');
+    if (state.room.code && !roomApplyingRemote) {
+      pushRoomPlayback(`${state.room.name} 点歌加入了《${song.title}》`);
+    }
   }
 }
 
@@ -899,6 +935,7 @@ function playList(songs, startIndex = 0) {
 
 function removeFromQueue(index) {
   if (index < 0 || index >= state.queue.length) return;
+  const removed = state.queue[index];
   state.queue.splice(index, 1);
   if (!state.queue.length) {
     cancelPendingPlayback();
@@ -918,6 +955,9 @@ function removeFromQueue(index) {
   saveQueue();
   renderSheetQueue();
   if (state.route.name === 'queue') renderCurrentRoute();
+  if (state.room.code && !roomApplyingRemote) {
+    pushRoomPlayback(removed ? `${state.room.name} 移除了《${removed.title}》` : '');
+  }
 }
 
 function clearAllQueue() {
@@ -934,6 +974,9 @@ function clearAllQueue() {
   saveQueue();
   renderSheetQueue();
   if (state.route.name === 'queue') renderCurrentRoute();
+  if (state.room.code && !roomApplyingRemote) {
+    pushRoomPlayback(`${state.room.name} 清空了房间队列`);
+  }
   toast('已清空播放队列');
 }
 
@@ -962,6 +1005,11 @@ function updatePlayUI() {
   if (els.npBtnNext) els.npBtnNext.disabled = !hasQueue;
   if (els.btnOpenDetail) els.btnOpenDetail.disabled = !hasCurrent;
   if (els.seekBar) els.seekBar.disabled = !audio.src;
+  const roomToggleBtn = $('#btnRoomPlayToggle');
+  if (roomToggleBtn) {
+    roomToggleBtn.textContent = playing ? '暂停播放' : '播放 / 同步';
+    roomToggleBtn.disabled = playbackBusy || !hasCurrent;
+  }
 }
 
 async function togglePlay() {
@@ -978,13 +1026,20 @@ async function togglePlay() {
   if (audio.paused) {
     try {
       await audio.play();
+      state.room.needsAutoplayUnlock = false;
       updatePlayUI();
+      if (state.room.code && !roomApplyingRemote) {
+        pushRoomPlayback(`${state.room.name} 继续播放`);
+      }
     } catch (err) {
       toast(err.message || '播放失败');
     }
   } else {
     audio.pause();
     updatePlayUI();
+    if (state.room.code && !roomApplyingRemote) {
+      pushRoomPlayback(`${state.room.name} 暂停了播放`);
+    }
   }
 }
 
@@ -1678,6 +1733,482 @@ function renderQueuePage() {
 }
 
 /* =========================================================
+   LISTEN TOGETHER ROOM (一起听 — 全员协作实时同步)
+   ========================================================= */
+function initRoomIdentity() {
+  let uid = '';
+  try { uid = localStorage.getItem(ROOM_UID_KEY) || ''; } catch {}
+  if (!uid) {
+    uid = `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    try { localStorage.setItem(ROOM_UID_KEY, uid); } catch {}
+  }
+  let name = '';
+  try { name = localStorage.getItem(ROOM_NAME_KEY) || ''; } catch {}
+  if (!name) {
+    name = `黑胶听客·${Math.floor(10 + Math.random() * 89)}`;
+    try { localStorage.setItem(ROOM_NAME_KEY, name); } catch {}
+  }
+  state.room.uid = uid;
+  state.room.name = name;
+}
+
+function setRoomNickname(nextName) {
+  const clean = cleanText(nextName).slice(0, 24);
+  if (!clean) return;
+  state.room.name = clean;
+  try { localStorage.setItem(ROOM_NAME_KEY, clean); } catch {}
+  if (state.room.code) {
+    apiRoomPost({ action: 'rename', code: state.room.code, uid: state.room.uid, name: clean })
+      .then((d) => { if (d?.room) applyRemoteRoom(d.room, d.serverNow, { skipPlayback: true }); })
+      .catch(() => {});
+  }
+}
+
+function updateRoomBadges() {
+  const active = Boolean(state.room.code);
+  const count = state.room.members.length || (active ? 1 : 0);
+  if (els.roomNavBadge) {
+    els.roomNavBadge.textContent = active ? `${count}人` : '';
+  }
+  if (els.roomStatusPill) {
+    els.roomStatusPill.hidden = !active;
+    if (active) {
+      els.roomStatusPill.href = `#/room/${state.room.code}`;
+      if (els.roomPillText) els.roomPillText.textContent = `${state.room.code} · ${count}人`;
+    }
+  }
+}
+
+async function apiRoomPost(payload) {
+  const res = await fetch('/api/room', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    cache: 'no-store',
+  });
+  const data = await res.json().catch(() => null);
+  if (!data || !res.ok || data.code !== 0) {
+    throw new Error(data?.message || `房间请求失败 (${res.status})`);
+  }
+  return data;
+}
+
+function startRoomPolling() {
+  stopRoomPolling();
+  roomPollTimer = setInterval(async () => {
+    if (!state.room.code) return;
+    try {
+      const qs = new URLSearchParams({
+        code: state.room.code,
+        uid: state.room.uid,
+        name: state.room.name,
+        since: String(state.room.rev || 0),
+      });
+      const res = await fetch(`/api/room?${qs}`, { cache: 'no-store' });
+      if (res.status === 404) {
+        stopRoomPolling();
+        state.room.code = '';
+        state.room.rev = 0;
+        state.room.members = [];
+        state.room.messages = [];
+        updateRoomBadges();
+        toast('一起听房间已过期或已关闭');
+        if (state.route.name === 'room') renderRoomPage('');
+        return;
+      }
+      const data = await res.json().catch(() => null);
+      if (data?.code === 0 && !data.unchanged && data.room) {
+        applyRemoteRoom(data.room, data.serverNow);
+      }
+    } catch {}
+  }, 1600);
+}
+
+function stopRoomPolling() {
+  if (roomPollTimer) clearInterval(roomPollTimer);
+  roomPollTimer = null;
+}
+
+function pushRoomPlayback(eventText = '') {
+  if (!state.room.code || roomApplyingRemote) return;
+  clearTimeout(roomSyncTimer);
+  roomSyncTimer = setTimeout(async () => {
+    if (!state.room.code || roomApplyingRemote) return;
+    try {
+      const data = await apiRoomPost({
+        action: 'sync',
+        code: state.room.code,
+        uid: state.room.uid,
+        name: state.room.name,
+        eventText,
+        playback: {
+          queue: state.queue,
+          currentIndex: state.currentIndex,
+          position: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+          playing: Boolean(audio.src && !audio.paused && !audio.ended),
+        },
+      });
+      if (data?.room) {
+        state.room.rev = data.room.rev;
+        state.room.members = data.room.members || [];
+        state.room.messages = data.room.messages || [];
+        state.room.playback = data.room.playback;
+        updateRoomBadges();
+        if (state.route.name === 'room') refreshRoomUIOnly();
+      }
+    } catch {}
+  }, 120);
+}
+
+function applyRemoteRoom(room, serverNow = Date.now(), { forcePlayback = false, skipPlayback = false } = {}) {
+  state.room.code = room.code;
+  state.room.rev = room.rev || 0;
+  state.room.members = Array.isArray(room.members) ? room.members : [];
+  state.room.messages = Array.isArray(room.messages) ? room.messages : [];
+  state.room.playback = room.playback || null;
+  updateRoomBadges();
+
+  const pb = room.playback;
+  const isRemoteActor = pb && (forcePlayback || pb.updatedBy !== state.room.uid);
+
+  if (!skipPlayback && pb && isRemoteActor) {
+    roomApplyingRemote = true;
+    try {
+      const prevSong = state.queue[state.currentIndex];
+      const prevKey = prevSong ? songKey(prevSong) : '';
+      const nextQueue = Array.isArray(pb.queue) ? pb.queue : [];
+      const nextIndex = typeof pb.currentIndex === 'number' ? pb.currentIndex : -1;
+      const nextSong = nextQueue[nextIndex] || null;
+      const nextKey = nextSong ? songKey(nextSong) : '';
+
+      const elapsed = pb.playing && pb.updatedAt ? Math.max(0, (serverNow - pb.updatedAt) / 1000) : 0;
+      const targetPos = Math.max(0, (Number(pb.position) || 0) + elapsed);
+
+      state.queue = nextQueue.map((s) => ({ ...s }));
+      state.currentIndex = nextIndex;
+      saveQueue();
+      renderSheetQueue();
+
+      if (!nextSong) {
+        audio.pause();
+        audio.removeAttribute('src');
+        updatePlayUI();
+        updateNowPlaying(null);
+      } else if (nextKey !== prevKey || !audio.src) {
+        playCurrent({ fromRoom: true, resumeAt: targetPos, autoPlay: Boolean(pb.playing) });
+      } else {
+        if (Number.isFinite(audio.duration) && Math.abs((audio.currentTime || 0) - targetPos) > 1.8) {
+          audio.currentTime = Math.min(targetPos, Math.max(0, audio.duration - 0.5));
+        }
+        if (pb.playing && audio.paused) {
+          audio.play().then(() => {
+            state.room.needsAutoplayUnlock = false;
+            updatePlayUI();
+          }).catch(() => {
+            state.room.needsAutoplayUnlock = true;
+            updatePlayUI();
+            if (state.route.name === 'room') refreshRoomUIOnly();
+          });
+        } else if (!pb.playing && !audio.paused) {
+          audio.pause();
+          updatePlayUI();
+        }
+      }
+    } finally {
+      roomApplyingRemote = false;
+    }
+  }
+
+  if (state.route.name === 'room') refreshRoomUIOnly();
+}
+
+async function createRoom() {
+  try {
+    toast('正在创建一起听房间...', 0);
+    const data = await apiRoomPost({
+      action: 'create',
+      uid: state.room.uid,
+      name: state.room.name,
+      queue: state.queue,
+      currentIndex: state.currentIndex,
+      position: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+      playing: Boolean(audio.src && !audio.paused),
+    });
+    applyRemoteRoom(data.room, data.serverNow, { skipPlayback: true });
+    startRoomPolling();
+    toast(`房间 ${data.room.code} 已创建，快邀请好友加入吧`);
+    navigate(`#/room/${data.room.code}`);
+  } catch (err) {
+    toast(err.message || '创建房间失败');
+  }
+}
+
+async function joinRoomByCode(rawCode) {
+  const code = String(rawCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  if (code.length < 4) {
+    toast('请输入 6 位房间号');
+    return;
+  }
+  try {
+    toast(`正在加入房间 ${code}...`, 0);
+    const data = await apiRoomPost({
+      action: 'join',
+      code,
+      uid: state.room.uid,
+      name: state.room.name,
+    });
+    applyRemoteRoom(data.room, data.serverNow, { forcePlayback: true });
+    startRoomPolling();
+    toast(`已加入一起听房间 ${data.room.code}`);
+    if (location.hash !== `#/room/${data.room.code}`) navigate(`#/room/${data.room.code}`);
+    else renderRoomPage(data.room.code);
+  } catch (err) {
+    toast(err.message || '加入房间失败');
+    if (state.route.name === 'room') renderRoomPage('');
+  }
+}
+
+async function leaveRoom() {
+  const code = state.room.code;
+  stopRoomPolling();
+  state.room.code = '';
+  state.room.rev = 0;
+  state.room.members = [];
+  state.room.messages = [];
+  state.room.playback = null;
+  state.room.needsAutoplayUnlock = false;
+  updateRoomBadges();
+  if (code) {
+    apiRoomPost({ action: 'leave', code, uid: state.room.uid, name: state.room.name }).catch(() => {});
+  }
+  toast('已退出一起听房间');
+  navigate('#/room');
+}
+
+async function sendRoomChat(text) {
+  const clean = cleanText(text).slice(0, 200);
+  if (!clean || !state.room.code) return;
+  try {
+    const data = await apiRoomPost({
+      action: 'chat',
+      code: state.room.code,
+      uid: state.room.uid,
+      name: state.room.name,
+      text: clean,
+    });
+    if (data?.room) applyRemoteRoom(data.room, data.serverNow, { skipPlayback: true });
+  } catch (err) {
+    toast(err.message || '发送失败');
+  }
+}
+
+function refreshRoomUIOnly() {
+  const root = $('#roomActiveRoot');
+  if (!root || !state.room.code) {
+    if (state.route.name === 'room') renderRoomPage(state.room.code);
+    return;
+  }
+  const membersBox = $('#roomMembersList', root);
+  const memberCountEl = $('#roomMemberCount', root);
+  if (memberCountEl) memberCountEl.textContent = `${state.room.members.length} ONLINE`;
+  if (membersBox) {
+    membersBox.innerHTML = state.room.members.map((m) => {
+      const initial = (m.name || '听')[0].toUpperCase();
+      const isMe = m.uid === state.room.uid;
+      return `<div class="member-chip">` +
+        `<span class="member-avatar" style="background:${esc(m.color || '#F25A1C')}">${esc(initial)}</span>` +
+        `<span>${esc(m.name)}</span>` +
+        (isMe ? `<span class="member-me">YOU</span>` : '') +
+      `</div>`;
+    }).join('');
+  }
+
+  const unlockBanner = $('#roomUnlockBanner', root);
+  if (unlockBanner) unlockBanner.hidden = !state.room.needsAutoplayUnlock;
+
+  const nowBox = $('#roomNowBox', root);
+  const curSong = state.queue[state.currentIndex] || null;
+  if (nowBox) {
+    const cover = curSong ? hdCoverUrl(curSong.artwork, 400) : PLACEHOLDER_COVER;
+    nowBox.innerHTML =
+      `<div class="sleeve-unit room-now-sleeve tint-0" id="roomNowSleeve">` +
+        `<div class="sleeve-cover"><img src="${esc(cover)}" alt="" /></div>` +
+        `<div class="vinyl-disc" aria-hidden="true"><span class="vinyl-label"></span></div>` +
+      `</div>` +
+      `<div class="room-now-meta">` +
+        `<p class="eyebrow">SHARED TURNTABLE · 全员协作</p>` +
+        `<h3>${esc(curSong ? curSong.title : '房间暂无正在播放的歌曲')}</h3>` +
+        `<p>${esc(curSong ? curSong.artist : '点击右上角“去点歌”或从首页/榜单选歌即可全员同步播放')}</p>` +
+        `<div class="room-now-controls">` +
+          `<button type="button" class="btn-ink" id="btnRoomPlayToggle" ${curSong ? '' : 'disabled'}>${state.playing ? '暂停播放' : '播放 / 同步'}</button>` +
+          `<button type="button" class="btn-paper" id="btnRoomNext" ${state.queue.length ? '' : 'disabled'}>下一首</button>` +
+          `<button type="button" class="btn-paper" id="btnRoomOpenDetail" ${curSong ? '' : 'disabled'}>打开黑胶播放页</button>` +
+        `</div>` +
+      `</div>`;
+    if (curSong?.artwork) tintElementFromCover(nowBox.querySelector('#roomNowSleeve'), curSong.artwork);
+    nowBox.querySelector('#btnRoomPlayToggle')?.addEventListener('click', togglePlay);
+    nowBox.querySelector('#btnRoomNext')?.addEventListener('click', playNext);
+    nowBox.querySelector('#btnRoomOpenDetail')?.addEventListener('click', () => openNowPlayingSheet());
+  }
+
+  const queueBox = $('#roomQueueMount', root);
+  if (queueBox) {
+    queueBox.innerHTML = '';
+    queueBox.appendChild(renderTrackTable(state.queue, {
+      mode: 'queue',
+      emptyTitle: '房间共享队列为空',
+      emptyDesc: '去首页、排行榜或顶部搜索栏点歌，全员会自动同步收听',
+    }));
+  }
+
+  const msgBox = $('#roomMessages', root);
+  if (msgBox) {
+    const nearBottom = msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight < 80;
+    msgBox.innerHTML = '';
+    if (!state.room.messages.length) {
+      msgBox.innerHTML = '<div class="msg-sys">房间已就绪，发条消息打个招呼吧</div>';
+    } else {
+      state.room.messages.forEach((m) => {
+        if (m.type === 'system') {
+          const div = document.createElement('div');
+          div.className = 'msg-sys';
+          div.textContent = m.text;
+          msgBox.appendChild(div);
+        } else {
+          const isMe = m.uid === state.room.uid;
+          const wrap = document.createElement('div');
+          wrap.className = 'msg-chat' + (isMe ? ' is-me' : '');
+          wrap.innerHTML =
+            `<div class="msg-author"><span class="msg-dot" style="background:${esc(m.color || '#F25A1C')}"></span><span>${esc(m.name)}</span></div>` +
+            `<div class="msg-bubble">${esc(m.text)}</div>`;
+          msgBox.appendChild(wrap);
+        }
+      });
+    }
+    if (nearBottom) msgBox.scrollTop = msgBox.scrollHeight;
+  }
+}
+
+function renderRoomPage(codeParam) {
+  const v = els.view;
+  const targetCode = String(codeParam || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  if (targetCode && targetCode !== state.room.code) {
+    v.innerHTML = `<div class="page-header"><div><p class="eyebrow">LISTEN TOGETHER</p><h1 class="page-title">正在进入房间 ${esc(targetCode)}</h1></div></div>`;
+    joinRoomByCode(targetCode);
+    return;
+  }
+
+  if (!state.room.code) {
+    v.innerHTML =
+      `<div class="page-header"><div><p class="eyebrow">LISTEN TOGETHER · COLLABORATIVE</p><h1 class="page-title">一起听</h1><p class="page-sub">创建或加入 6 位房间号，与好友实时同步进度、共享队列、边听边聊</p></div></div>` +
+      `<div class="room-nick-bar">` +
+        `<span class="room-nick-label">我的昵称</span>` +
+        `<input type="text" class="room-input" id="roomNickInput" maxlength="24" value="${esc(state.room.name)}" placeholder="输入你的昵称" />` +
+      `</div>` +
+      `<div class="room-lobby">` +
+        `<section class="room-lobby-col">` +
+          `<p class="eyebrow">HOST A SESSION</p>` +
+          `<h2>创建房间</h2>` +
+          `<p>一键生成 6 位房间号与邀请链接。如果你当前正在听歌，会自动把当前唱片与队列带入房间，全员可共同切歌与点歌。</p>` +
+          `<div><button type="button" class="btn-ink" id="btnCreateRoom">创建一起听房间</button></div>` +
+        `</section>` +
+        `<section class="room-lobby-col">` +
+          `<p class="eyebrow">JOIN WITH CODE</p>` +
+          `<h2>加入房间</h2>` +
+          `<p>输入好友分享的 6 位房间号，或直接打开好友发来的房间邀请链接即可加入共听。</p>` +
+          `<form class="room-join-form" id="roomJoinForm">` +
+            `<input type="text" class="room-input is-code" id="roomCodeInput" maxlength="6" placeholder="A7K9M2" autocomplete="off" />` +
+            `<button type="submit" class="btn-paper">加入房间</button>` +
+          `</form>` +
+        `</section>` +
+      `</div>`;
+
+    const nickInput = $('#roomNickInput', v);
+    nickInput?.addEventListener('change', () => setRoomNickname(nickInput.value));
+    $('#btnCreateRoom', v)?.addEventListener('click', () => {
+      if (nickInput) setRoomNickname(nickInput.value);
+      createRoom();
+    });
+    $('#roomJoinForm', v)?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (nickInput) setRoomNickname(nickInput.value);
+      joinRoomByCode($('#roomCodeInput', v)?.value || '');
+    });
+    return;
+  }
+
+  v.innerHTML =
+    `<div id="roomActiveRoot" style="display:flex;flex-direction:column;gap:26px">` +
+      `<div class="room-header">` +
+        `<div>` +
+          `<p class="eyebrow">LISTEN TOGETHER · ROOM CODE</p>` +
+          `<div class="room-code-row">` +
+            `<h1 class="room-code-display">${esc(state.room.code)}</h1>` +
+            `<span class="room-sync-tag"><span class="room-live-dot"></span>全员协作同步</span>` +
+          `</div>` +
+        `</div>` +
+        `<div class="room-actions">` +
+          `<button type="button" class="btn-ink" id="btnCopyInvite">复制邀请链接</button>` +
+          `<button type="button" class="btn-paper" id="btnRoomGoPick">去点歌</button>` +
+          `<button type="button" class="btn-paper" id="btnLeaveRoom">退出房间</button>` +
+        `</div>` +
+      `</div>` +
+      `<div class="room-autoplay-banner" id="roomUnlockBanner" hidden>` +
+        `<span>房间正在播放，点击按钮解锁浏览器音频以同步收听</span>` +
+        `<button type="button" class="btn-ink" id="btnUnlockSync" style="height:36px;padding:0 16px">同步播放</button>` +
+      `</div>` +
+      `<div class="room-grid">` +
+        `<div class="room-main-col">` +
+          `<div class="room-now-strip" id="roomNowBox"></div>` +
+          `<section class="sec">` +
+            `<div class="sec-head"><h2>在线成员</h2><span class="sec-more" id="roomMemberCount">1 ONLINE</span></div>` +
+            `<div class="room-members" id="roomMembersList"></div>` +
+          `</section>` +
+          `<section class="sec">` +
+            `<div class="sec-head"><h2>共享队列</h2><a class="sec-more" href="#/search">搜索加歌 →</a></div>` +
+            `<div id="roomQueueMount"></div>` +
+          `</section>` +
+        `</div>` +
+        `<aside class="room-chat-col">` +
+          `<div class="room-chat-head"><h3>房间聊天与动态</h3><span>REAL-TIME</span></div>` +
+          `<div class="room-messages" id="roomMessages"></div>` +
+          `<form class="room-chat-form" id="roomChatForm">` +
+            `<input type="text" class="room-chat-input" id="roomChatInput" maxlength="200" placeholder="说点什么，按 Enter 发送..." autocomplete="off" />` +
+            `<button type="submit" class="room-chat-send">发送</button>` +
+          `</form>` +
+        `</aside>` +
+      `</div>` +
+    `</div>`;
+
+  $('#btnCopyInvite', v)?.addEventListener('click', async () => {
+    const inviteUrl = `${location.origin}${location.pathname}#/room/${state.room.code}`;
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      toast(`已复制邀请链接（房间号 ${state.room.code}）`);
+    } catch {
+      toast(`房间号：${state.room.code}（可手动复制地址栏链接）`, 3200);
+    }
+  });
+  $('#btnRoomGoPick', v)?.addEventListener('click', () => navigate('#/home'));
+  $('#btnLeaveRoom', v)?.addEventListener('click', leaveRoom);
+  $('#btnUnlockSync', v)?.addEventListener('click', () => {
+    state.room.needsAutoplayUnlock = false;
+    audio.play().then(() => updatePlayUI()).catch(() => {});
+    refreshRoomUIOnly();
+  });
+  $('#roomChatForm', v)?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = $('#roomChatInput', v);
+    if (!input || !input.value.trim()) return;
+    const text = input.value;
+    input.value = '';
+    sendRoomChat(text);
+  });
+
+  refreshRoomUIOnly();
+}
+
+/* =========================================================
    HASH ROUTER
    ========================================================= */
 function parseHash() {
@@ -1710,7 +2241,7 @@ function renderCurrentRoute() {
   const seq = ++renderSeq;
 
   // Update active nav item
-  const activeNav = ['home', 'search', 'charts', 'favorites', 'recent', 'queue'].includes(route.name)
+  const activeNav = ['home', 'search', 'charts', 'room', 'favorites', 'recent', 'queue'].includes(route.name)
     ? route.name
     : (route.name === 'playlist' ? 'charts' : 'home');
   $$('.nav-item, .mobile-nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === activeNav));
@@ -1719,6 +2250,7 @@ function renderCurrentRoute() {
 
   if (route.name === 'home') renderHome(seq);
   else if (route.name === 'charts') renderCharts(seq);
+  else if (route.name === 'room') renderRoomPage(route.param);
   else if (route.name === 'playlist') renderPlaylistPage(route.param, seq);
   else if (route.name === 'artist') renderArtistPage(route.param, seq);
   else if (route.name === 'search') renderSearchPage(route.param, seq);
@@ -1827,6 +2359,7 @@ function bindEvents() {
   els.seekBar?.addEventListener('change', () => {
     if (audio.duration) audio.currentTime = (Number(els.seekBar.value) / 1000) * audio.duration;
     state.seeking = false;
+    if (state.room.code && !roomApplyingRemote) pushRoomPlayback();
   });
 
   els.volBar?.addEventListener('input', () => applyVolume(Number(els.volBar.value), { persist: true }));
@@ -1960,6 +2493,7 @@ function bindEvents() {
       audio.currentTime = target;
       state.seeking = false;
       lyricsEngine?.syncNow(target, false);
+      if (state.room.code && !roomApplyingRemote) pushRoomPlayback();
     });
   }
 
@@ -1979,6 +2513,19 @@ function bindEvents() {
       e.preventDefault();
       togglePlay();
     }
+  });
+
+  window.addEventListener('beforeunload', () => {
+    if (!state.room.code || !navigator.sendBeacon) return;
+    try {
+      const payload = JSON.stringify({
+        action: 'leave',
+        code: state.room.code,
+        uid: state.room.uid,
+        name: state.room.name,
+      });
+      navigator.sendBeacon('/api/room', new Blob([payload], { type: 'application/json' }));
+    } catch { /* ignore */ }
   });
 
   if ('mediaSession' in navigator) {
@@ -2001,6 +2548,7 @@ function bindEvents() {
 
 function init() {
   applyTheme(localStorage.getItem(THEME_KEY) || 'light');
+  initRoomIdentity();
   loadQueue();
   loadFavorites();
   loadRecent();
@@ -2012,6 +2560,7 @@ function init() {
   applyVolume(Number.isFinite(vol) ? vol : 80, { persist: false });
   updateModeButton();
   updateNavCounts();
+  updateRoomBadges();
 
   if (els.lyricsBox && els.lyricsInner) {
     lyricsEngine = createAppleLyricsEngine({
@@ -2021,6 +2570,7 @@ function init() {
       onSeek: (targetSec) => {
         if (!audio.duration) return;
         audio.currentTime = Math.min(targetSec, Math.max(0, audio.duration - 0.05));
+        if (state.room.code && !roomApplyingRemote) pushRoomPlayback();
       },
       onMetaChange: ({ hasLyrics, isWordTimed, hasTranslation, showTranslation }) => {
         if (els.npBtnTrans) {

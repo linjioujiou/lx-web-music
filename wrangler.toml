@@ -2,3 +2,7 @@
 name = "lx-web-music"
 compatibility_date = "2024-11-01"
 pages_build_output_dir = "."
+
+[[kv_namespaces]]
+binding = "ROOMS_KV"
+id = "b07b055883c547ce9a7155f838b8c137"
