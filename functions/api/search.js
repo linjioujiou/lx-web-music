@@ -61,14 +61,17 @@ async function fetchJson(url, headers = {}, timeoutMs = 10000) {
 
 async function searchWy(keyword, limit) {
   const headers = { Referer: 'https://music.163.com/' };
-  let data = await fetchJson(
-    `https://music.163.com/api/search/get/web?s=${encodeURIComponent(keyword)}&type=1&offset=0&limit=${limit}`,
-    headers
-  );
-  let songs = data?.result?.songs || [];
-  if (!songs.length) {
-    data = await fetchJson(
+  let songs = [];
+  try {
+    const data = await fetchJson(
       `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(keyword)}&type=1&offset=0&limit=${limit}&total=true`,
+      headers
+    );
+    songs = data?.result?.songs || [];
+  } catch {}
+  if (!songs.length) {
+    const data = await fetchJson(
+      `https://music.163.com/api/search/get/web?s=${encodeURIComponent(keyword)}&type=1&offset=0&limit=${limit}`,
       headers
     );
     songs = data?.result?.songs || [];
@@ -76,8 +79,8 @@ async function searchWy(keyword, limit) {
   return songs.map((s) => {
     const artists = (s.artists || s.ar || []).map((a) => a.name).filter(Boolean).join(' / ');
     const albumObj = s.album || s.al || {};
-    let artwork = albumObj.picUrl || s.al?.picUrl || '';
-    if (artwork) artwork = `${artwork}${artwork.includes('?') ? '&' : '?'}param=300y300`;
+    let artwork = (albumObj.picUrl || s.al?.picUrl || '').replace(/^http:\/\//i, 'https://');
+    if (artwork) artwork = `${artwork}${artwork.includes('?') ? '&' : '?'}param=800y800`;
     const durationMs = s.duration || s.dt || 0;
     const priv = s.privilege || {};
     const types = [];
@@ -128,7 +131,7 @@ async function searchTx(keyword, limit) {
     const artists = (s.singer || []).map((a) => a.name).filter(Boolean).join(' / ');
     const albumMid = s.album?.mid || s.albummid || '';
     const artwork = albumMid
-      ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${albumMid}.jpg`
+      ? `https://y.gtimg.cn/music/photo_new/T002R800x800M000${albumMid}.jpg`
       : '';
     const file = s.file || {};
     const types = [];
@@ -165,7 +168,9 @@ async function searchKw(keyword, limit) {
     const rid = String(s.MUSICRID || s.rid || s.id || '').replace(/^MUSIC_/, '');
     let artwork = s.web_albumpic_short || s.albumpic || s.pic || '';
     if (artwork && !artwork.startsWith('http')) {
-      artwork = `https://img2.kuwo.cn/star/albumcover/${artwork}`;
+      artwork = `https://img2.kuwo.cn/star/albumcover/${artwork.replace(/^(120|240|300)\//, '500/')}`;
+    } else if (artwork) {
+      artwork = artwork.replace(/^http:\/\//i, 'https://').replace(/\/albumcover\/(120|240|300)\//, '/albumcover/500/');
     }
     const duration = parseInt(s.DURATION || s.duration || 0, 10) || 0;
     const types = [{ type: '128k' }, { type: '320k' }];

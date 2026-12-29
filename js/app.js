@@ -247,6 +247,43 @@ function songKey(song) {
   return `${song.source}:${song.hash || song.songmid || song.id}`;
 }
 
+function hdCoverUrl(url, size = 800) {
+  if (!url || url.startsWith('data:') || url.startsWith('blob:')) return url || PLACEHOLDER_COVER;
+  let u = String(url).trim().replace(/^http:\/\//i, 'https://');
+  if (/music\.126\.net/i.test(u)) {
+    u = u.replace(/([?&])param=\d+y\d+/i, `$1param=${size}y${size}`);
+    if (!/[?&]param=/i.test(u)) u += (u.includes('?') ? '&' : '?') + `param=${size}y${size}`;
+    return u;
+  }
+  if (/y\.gtimg\.cn/i.test(u)) {
+    const qSize = size >= 600 ? 800 : 500;
+    return u.replace(/T002R\d+x\d+M000/i, `T002R${qSize}x${qSize}M000`);
+  }
+  if (/kuwo\.cn\/star\/albumcover\//i.test(u)) {
+    return u.replace(/\/albumcover\/(120|240|300)\//i, '/albumcover/500/');
+  }
+  if (/kugou\.com/i.test(u)) {
+    return u.replace(/\{size\}/gi, '400').replace(/\/(150|240)\//, '/400/');
+  }
+  return u;
+}
+
+function setImgWithFallback(imgEl, primaryUrl, fallbackUrl) {
+  if (!imgEl) return;
+  const p = primaryUrl || PLACEHOLDER_COVER;
+  const f = fallbackUrl && fallbackUrl !== p ? fallbackUrl : PLACEHOLDER_COVER;
+  imgEl.onerror = function () {
+    if (this.src !== f && f !== PLACEHOLDER_COVER) {
+      this.onerror = function () { this.onerror = null; this.src = PLACEHOLDER_COVER; };
+      this.src = f;
+    } else {
+      this.onerror = null;
+      this.src = PLACEHOLDER_COVER;
+    }
+  };
+  imgEl.src = p;
+}
+
 function playIdOf(song) {
   return song.hash || song.songmid || song.id;
 }
@@ -657,18 +694,19 @@ function updateNowPlaying(song) {
     return;
   }
 
-  const cover = song.artwork || PLACEHOLDER_COVER;
+  const coverSmall = hdCoverUrl(song.artwork, 300);
+  const coverHd = hdCoverUrl(song.artwork, 800);
   const sourceLabel = song.sourceLabel || SOURCE_LABELS[song.source] || song.source;
-  els.miniCover.src = cover;
+  setImgWithFallback(els.miniCover, coverSmall, song.artwork);
   els.miniTitle.textContent = song.title;
   els.miniArtist.textContent = song.artist;
   if (els.sidebarNow) {
     els.sidebarNow.hidden = false;
-    els.sidebarNowCover.src = cover;
+    setImgWithFallback(els.sidebarNowCover, coverSmall, song.artwork);
     els.sidebarNowTitle.textContent = song.title;
   }
-  if (els.npSheetCover) els.npSheetCover.src = cover;
-  if (els.npMiniCover) els.npMiniCover.src = cover;
+  setImgWithFallback(els.npSheetCover, coverHd, song.artwork);
+  setImgWithFallback(els.npMiniCover, coverSmall, song.artwork);
   if (els.npSheetTitle) els.npSheetTitle.textContent = song.title;
   if (els.npSheetArtist) els.npSheetArtist.textContent = song.artist || song.album || '未知歌手';
   if (els.npMiniTitle) els.npMiniTitle.textContent = song.title;
@@ -1951,7 +1989,7 @@ function bindEvents() {
         title: song.title,
         artist: song.artist,
         album: song.album || '',
-        artwork: song.artwork ? [{ src: song.artwork, sizes: '300x300', type: 'image/jpeg' }] : [],
+        artwork: song.artwork ? [{ src: hdCoverUrl(song.artwork, 800), sizes: '800x800', type: 'image/jpeg' }] : [],
       });
     });
     navigator.mediaSession.setActionHandler('play', () => audio.play());

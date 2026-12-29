@@ -72,7 +72,7 @@ function normalizeTrack(t, privilege) {
     artistId: String((t.ar || t.artists || [])[0]?.id || ''),
     album: albumObj.name || '',
     duration: Math.floor((t.dt || t.duration || 0) / 1000),
-    artwork: sized(albumObj.picUrl, 300),
+    artwork: sized(albumObj.picUrl, 800),
     types,
     source: 'wy',
     sourceLabel: '网易云音乐',
@@ -91,7 +91,7 @@ async function playlistDetail(id, n = 200) {
     playlist: {
       id: String(p.id || id),
       name: p.name || '歌单',
-      cover: sized(p.coverImgUrl, 600),
+      cover: sized(p.coverImgUrl, 800),
       description: p.description || '',
       creator: p.creator?.nickname || '',
       trackCount: p.trackCount || (p.tracks || []).length,
@@ -108,7 +108,7 @@ async function toplists() {
   return (data.list || []).map((x) => ({
     id: String(x.id),
     name: x.name,
-    cover: sized(x.coverImgUrl, 400),
+    cover: sized(x.coverImgUrl, 600),
     description: x.description || '',
     updateFrequency: x.updateFrequency || '',
     playCount: x.playCount || 0,
@@ -134,14 +134,14 @@ async function home() {
     playlists: (rcmd?.result || []).map((x) => ({
       id: String(x.id),
       name: x.name,
-      cover: sized(x.picUrl, 400),
+      cover: sized(x.picUrl, 600),
       playCount: x.playCount || 0,
       copywriter: x.copywriter || '',
     })),
     artists: (artists?.artists || []).map((a) => ({
       id: String(a.id),
       name: a.name,
-      avatar: sized(a.picUrl || a.img1v1Url, 300),
+      avatar: sized(a.picUrl || a.img1v1Url, 500),
       albumSize: a.albumSize || 0,
       musicSize: a.musicSize || 0,
     })),
@@ -157,7 +157,7 @@ async function artistDetail(id) {
     artist: {
       id: String(a.id || id),
       name: a.name || '歌手',
-      avatar: sized(a.picUrl || a.img1v1Url, 600),
+      avatar: sized(a.picUrl || a.img1v1Url, 800),
       description: a.briefDesc || '',
       musicSize: a.musicSize || 0,
       albumSize: a.albumSize || 0,
