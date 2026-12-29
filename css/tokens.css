@@ -1,0 +1,98 @@
+/* =========================================================
+   Tinted Pressing — Centralized Design Tokens (from DESIGN.md)
+   ========================================================= */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Paper & Ink */
+  --canvas: #F1E8D8;
+  --paper: #FBF5E9;
+  --sleeve: #F7EEDC;
+  --ink: #2B1C12;
+  --ink-secondary: #7D6A57;
+  --ink-tertiary: #AD9C87;
+  --hairline: #D9CCB6;
+  --nickel: #BDB6AA;
+
+  /* Translucent Vinyl Tints (content colour only, never chrome fill) */
+  --vinyl-persimmon: #F25A1C;
+  --vinyl-persimmon-deep: #B8320A;
+  --vinyl-bottle: #0F8577;
+  --vinyl-bottle-deep: #075A52;
+  --vinyl-plum: #8E2F6B;
+  --vinyl-plum-deep: #5C1643;
+  --vinyl-citron: #E3B505;
+  --vinyl-citron-deep: #A97E00;
+  --vinyl-cobalt: #2D55C9;
+  --vinyl-cobalt-deep: #173392;
+
+  /* Active Pressing Tint (defaults to Persimmon) */
+  --active-tint: var(--vinyl-persimmon);
+  --active-deep: var(--vinyl-persimmon-deep);
+
+  /* Ink Alphas & Warm Shadows */
+  --ink-04: rgba(43, 28, 18, 0.04);
+  --ink-07: rgba(43, 28, 18, 0.07);
+  --ink-10: rgba(43, 28, 18, 0.10);
+  --ink-14: rgba(43, 28, 18, 0.14);
+  --ink-26: rgba(43, 28, 18, 0.26);
+  --shadow-paper: -2px 5px 14px rgba(43, 28, 18, 0.13);
+  --shadow-capsule: 0 12px 32px rgba(43, 28, 18, 0.14), 0 2px 6px rgba(43, 28, 18, 0.08);
+  --shadow-sleeve: -3px 6px 18px rgba(43, 28, 18, 0.22);
+  --disc-blend: multiply;
+
+  /* Typography */
+  --font-serif: "New York", "Iowan Old Style", "Songti SC", "STSong", "Noto Serif CJK SC", "Noto Serif SC", Georgia, serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+
+  /* Radii (DESIGN.md) */
+  --radius-sleeve: 2px;
+  --radius-pill: 9999px;
+
+  /* Rhythm & Layout */
+  --screen-margin: 28px;
+  --chrome-margin: 20px;
+  --row-height: 88px;
+  --track-row: 48px;
+  --section-gap: 28px;
+  --sidebar-w: 236px;
+  --player-h: 74px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --canvas: #1C140E;
+  --paper: #2A1F16;
+  --sleeve: #33271C;
+  --ink: #F4EBDB;
+  --ink-secondary: #B5A28C;
+  --ink-tertiary: #7F6E5C;
+  --hairline: #43352A;
+  --nickel: #8E867A;
+
+  --vinyl-persimmon: #FF7A3D;
+  --vinyl-persimmon-deep: #F25A1C;
+  --vinyl-bottle: #2FB3A2;
+  --vinyl-bottle-deep: #0F8577;
+  --vinyl-plum: #C458A0;
+  --vinyl-plum-deep: #8E2F6B;
+  --vinyl-citron: #F2CB3A;
+  --vinyl-citron-deep: #E3B505;
+  --vinyl-cobalt: #6F8FF0;
+  --vinyl-cobalt-deep: #2D55C9;
+
+  --ink-04: rgba(244, 235, 219, 0.04);
+  --ink-07: rgba(244, 235, 219, 0.08);
+  --ink-10: rgba(244, 235, 219, 0.12);
+  --ink-14: rgba(244, 235, 219, 0.18);
+  --ink-26: rgba(244, 235, 219, 0.28);
+  --shadow-paper: -2px 6px 18px rgba(0, 0, 0, 0.42);
+  --shadow-capsule: 0 14px 36px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --shadow-sleeve: -3px 8px 22px rgba(0, 0, 0, 0.5);
+  --disc-blend: normal;
+}

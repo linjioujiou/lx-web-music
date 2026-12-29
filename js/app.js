@@ -1,9 +1,8 @@
 /**
- * LX Web Music — Sonify Liquid Glass Player
- * Dynamic PearMesh Backdrop · Multi-Source Playback (ikun v6) · Word-by-Word Lyrics
+ * LX Web Music — Tinted Pressing Player
+ * Warm Cream Paper · Translucent Vinyl · Multi-Source Playback (ikun v6) · Word-by-Word Lyrics
  */
 
-import { createFluidBackground } from './fluid-bg.js?v=am-sonify1';
 import { createAppleLyricsEngine } from './lyrics-engine.js?v=am-controls3';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -11,7 +10,7 @@ const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 
 const PLACEHOLDER_COVER =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%231c2030'/%3E%3Cstop offset='1' stop-color='%232c334d'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect fill='url(%23g)' width='300' height='300'/%3E%3Ccircle cx='150' cy='150' r='64' fill='none' stroke='%23ffffff' stroke-opacity='.18' stroke-width='2'/%3E%3Ctext x='50%25' y='53%25' fill='%23ffffff' fill-opacity='.45' text-anchor='middle' dy='.3em' font-size='44' font-family='sans-serif'%3E%E2%99%AA%3C/text%3E%3C/svg%3E";
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Crect fill='%23F7EEDC' width='300' height='300'/%3E%3Ccircle cx='150' cy='150' r='74' fill='%23F25A1C' fill-opacity='.78'/%3E%3Ccircle cx='150' cy='150' r='24' fill='%23FBF5E9'/%3E%3Ccircle cx='150' cy='150' r='6' fill='%23F1E8D8'/%3E%3C/svg%3E";
 
 const STORAGE_KEY = 'lx-web-queue-v1';
 const FAVORITES_KEY = 'lx-web-favorites-v1';
@@ -19,6 +18,15 @@ const FAV_SONGS_KEY = 'lx-web-fav-songs-v1';
 const RECENT_KEY = 'lx-web-recent-v1';
 const QUALITY_KEY = 'lx-web-quality';
 const VOLUME_KEY = 'lx-web-volume';
+const THEME_KEY = 'lx-web-theme';
+
+const VINYL_TINTS = [
+  { cls: 'tint-0', tint: 'var(--vinyl-persimmon)', deep: 'var(--vinyl-persimmon-deep)' },
+  { cls: 'tint-1', tint: 'var(--vinyl-bottle)', deep: 'var(--vinyl-bottle-deep)' },
+  { cls: 'tint-2', tint: 'var(--vinyl-plum)', deep: 'var(--vinyl-plum-deep)' },
+  { cls: 'tint-3', tint: 'var(--vinyl-citron)', deep: 'var(--vinyl-citron-deep)' },
+  { cls: 'tint-4', tint: 'var(--vinyl-cobalt)', deep: 'var(--vinyl-cobalt-deep)' },
+];
 
 const SOURCES = ['wy', 'tx', 'kw', 'kg'];
 const SUPPORTED_SOURCES = new Set(SOURCES);
@@ -98,14 +106,13 @@ const state = {
 
 const audio = $('#audio');
 const els = {
-  appBackdrop: $('#appBackdrop'),
-  appFluidBase: $('#appFluidBase'),
-  appFluidLayer: $('#appFluidLayer'),
   mainScroll: $('#mainScroll'),
   view: $('#view'),
   form: $('#searchForm'),
   input: $('#searchInput'),
   tabs: $('#sourceTabs'),
+  btnTheme: $('#btnTheme'),
+  themeColorMeta: $('#themeColorMeta'),
   btnBackHist: $('#btnBackHist'),
   btnFwdHist: $('#btnFwdHist'),
   favCount: $('#favCount'),
@@ -135,9 +142,7 @@ const els = {
   toast: $('#toast'),
 
   npSheet: $('#npSheet'),
-  npSheetBg: $('#npSheetBg'),
-  npFluidLayer: $('#npFluidLayer'),
-  npFluidBase: $('#npFluidBase'),
+  npPlatterDisc: $('#npPlatterDisc'),
   npSheetCover: $('#npSheetCover'),
   npSheetTitle: $('#npSheetTitle'),
   npSheetArtist: $('#npSheetArtist'),
@@ -185,8 +190,6 @@ const els = {
 };
 
 let toastTimer = null;
-let appFluidBg = null;
-let sheetFluidBg = null;
 let lyricsEngine = null;
 let lyricRequestId = 0;
 let qualityFallbackActive = false;
@@ -535,7 +538,43 @@ function syncQualityBadge(quality) {
   if (els.npMenuQualityVal) els.npMenuQualityVal.textContent = QUALITY_LABELS[q] || q;
 }
 
+function hashTintIndex(str) {
+  let h = 0;
+  const s = String(str || '');
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return h % VINYL_TINTS.length;
+}
+
+function applyActivePressingTint(song) {
+  const idx = song ? hashTintIndex(songKey(song)) : 0;
+  const spec = VINYL_TINTS[idx];
+  document.documentElement.style.setProperty('--active-tint', spec.tint);
+  document.documentElement.style.setProperty('--active-deep', spec.deep);
+  if (els.npPlatterDisc) {
+    els.npPlatterDisc.className = `vinyl-disc np-platter-disc ${spec.cls}`;
+  }
+}
+
+function applyTheme(theme) {
+  const next = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem(THEME_KEY, next); } catch {}
+  if (els.themeColorMeta) {
+    els.themeColorMeta.setAttribute('content', next === 'dark' ? '#1C140E' : '#F1E8D8');
+  }
+  if (els.btnTheme) {
+    const moon = els.btnTheme.querySelector('.theme-moon');
+    const sun = els.btnTheme.querySelector('.theme-sun');
+    if (moon && sun) {
+      moon.hidden = next === 'dark';
+      sun.hidden = next !== 'dark';
+    }
+    els.btnTheme.title = next === 'dark' ? '切换浅色纸面模式' : '切换深色暗房模式';
+  }
+}
+
 function updateNowPlaying(song) {
+  applyActivePressingTint(song);
   if (!song) {
     els.miniCover.src = PLACEHOLDER_COVER;
     els.miniTitle.textContent = '未在播放';
@@ -549,8 +588,6 @@ function updateNowPlaying(song) {
     if (els.npMiniArtist) els.npMiniArtist.textContent = '—';
     if (els.npSheetSource) els.npSheetSource.textContent = '—';
     syncFavoriteUI(null);
-    appFluidBg?.setArtwork('');
-    sheetFluidBg?.setArtwork('');
     document.title = 'linjioujiou Web Music Player';
     return;
   }
@@ -574,8 +611,6 @@ function updateNowPlaying(song) {
   if (els.npSheetSource) els.npSheetSource.textContent = sourceLabel;
   syncFavoriteUI(song);
   syncQualityBadge(state.quality);
-  appFluidBg?.setArtwork(song.artwork || '');
-  sheetFluidBg?.setArtwork(song.artwork || '');
   document.title = `${song.title} - ${song.artist} · linjioujiou Web Music Player`;
   highlightActiveTrackRows();
 }
@@ -803,6 +838,7 @@ function updatePlayUI() {
   const playing = !!(audio && !audio.paused && audio.src && !audio.ended);
   state.playing = playing;
   document.body.classList.toggle('is-playing', playing);
+  els.npSheet?.classList.toggle('is-playing', playing);
 
   for (const btn of [els.btnPlay, els.npBtnPlay]) {
     if (!btn) continue;
@@ -811,8 +847,6 @@ function updatePlayUI() {
     btn.setAttribute('aria-label', playing ? '暂停' : '播放');
     btn.title = playing ? '暂停' : '播放';
   }
-  appFluidBg?.setPlaying(playing);
-  sheetFluidBg?.setPlaying(playing);
 
   const hasQueue = state.queue.length > 0;
   const hasCurrent = Boolean(state.queue[state.currentIndex]);
@@ -995,13 +1029,6 @@ function openNowPlayingSheet(preferredPane) {
   els.npSheet.hidden = false;
   els.npSheet.setAttribute('aria-hidden', 'false');
   requestAnimationFrame(() => els.npSheet.classList.add('is-open'));
-  appFluidBg?.stop();
-  if (sheetFluidBg) {
-    sheetFluidBg.start();
-    sheetFluidBg.setPlaying(!!(audio && !audio.paused));
-    const song = state.queue[state.currentIndex];
-    if (song) sheetFluidBg.setArtwork(song.artwork || '');
-  }
   if (lyricsEngine && state.sheetPane === 'lyrics') {
     lyricsEngine.start();
     requestAnimationFrame(() => lyricsEngine.syncNow(audio.currentTime || 0, true));
@@ -1018,8 +1045,6 @@ function closeNowPlayingSheet() {
   window.setTimeout(() => {
     if (!state.sheetOpen) {
       els.npSheet.hidden = true;
-      sheetFluidBg?.stop();
-      appFluidBg?.start();
     }
   }, 360);
 }
@@ -1132,8 +1157,8 @@ async function quickPlayPlaylist(id, label = '歌单') {
 async function renderHome(seq) {
   const v = els.view;
   v.innerHTML =
-    `<div class="page-header"><div><h1 class="page-title">${greetingText()}</h1><p class="page-sub">液态玻璃视听空间 · 发现热门榜单、精选歌单与你的收藏</p></div></div>` +
-    `<div class="quick-grid" id="homeQuick"></div>` +
+    `<div class="page-header"><div><p class="eyebrow">CRATE · DISCOVER</p><h1 class="page-title">${greetingText()}</h1></div></div>` +
+    `<div class="quick-band" id="homeQuick"></div>` +
     `<div class="skeleton-grid">${Array.from({ length: 6 }, () => '<div class="skel skel-card"></div>').join('')}</div>`;
 
   renderHomeQuickTiles($('#homeQuick', v));
@@ -1156,25 +1181,31 @@ async function renderHome(seq) {
 
   v.querySelector('.skeleton-grid')?.remove();
 
-  // 1. 排行榜 (飙升榜 / 新歌榜 / 热歌榜 / 原创榜)
+  // 1. 排行榜 (Crate rows with translucent peeking vinyl)
   if (data.toplists?.length) {
     const sec = document.createElement('section');
     sec.className = 'sec';
-    sec.innerHTML = `<div class="sec-head"><h2>排行榜</h2><a class="sec-more" href="#/charts">查看全部</a></div><div class="charts-grid"></div>`;
+    sec.innerHTML = `<div class="sec-head"><h2>排行榜</h2><a class="sec-more" href="#/charts">查看全部 →</a></div><div class="charts-grid"></div>`;
     const grid = sec.querySelector('.charts-grid');
-    data.toplists.forEach((chart) => {
-      const card = document.createElement('article');
-      card.className = 'chart-card';
+    data.toplists.forEach((chart, idx) => {
+      const tintCls = `tint-${idx % VINYL_TINTS.length}`;
+      const row = document.createElement('article');
+      row.className = `chart-row ${tintCls}`;
       const tracksHtml = (chart.preview || [])
-        .map((t, i) => `<li><b>${i + 1}</b><span>${esc(t.title)} <em>- ${esc(t.artist)}</em></span></li>`)
+        .map((t, i) => `<li><b>0${i + 1}</b><span>${esc(t.title)} <em>— ${esc(t.artist)}</em></span></li>`)
         .join('');
-      card.innerHTML =
-        `<div class="chart-cover-wrap"><img src="${esc(chart.cover || PLACEHOLDER_COVER)}" alt="" loading="lazy" />` +
-          `<button type="button" class="card-play-fab" data-play-pl="${esc(chart.id)}" aria-label="播放${esc(chart.name)}">${makePlayFabSvg()}</button>` +
+      row.innerHTML =
+        `<div class="sleeve-unit chart-sleeve ${tintCls}">` +
+          `<div class="sleeve-cover"><img src="${esc(chart.cover || PLACEHOLDER_COVER)}" alt="" loading="lazy" /></div>` +
+          `<div class="vinyl-disc" aria-hidden="true"><span class="vinyl-label"></span></div>` +
         `</div>` +
-        `<div class="chart-body"><div class="chart-head"><strong>${esc(chart.name)}</strong><span>${esc(chart.updateFrequency || '每日更新')}</span></div>` +
-        `<ol class="chart-tracks">${tracksHtml}</ol></div>`;
-      card.addEventListener('click', (e) => {
+        `<div class="chart-body"><div class="chart-head"><strong>${esc(chart.name)}</strong><span>${esc(chart.updateFrequency || 'DAILY')}</span></div>` +
+        `<ol class="chart-tracks">${tracksHtml}</ol></div>` +
+        `<div class="chart-side">` +
+          `<span class="swatch-dot" aria-hidden="true"></span>` +
+          `<button type="button" class="mini-spin-btn" data-play-pl="${esc(chart.id)}" aria-label="播放${esc(chart.name)}">${makePlayFabSvg()}</button>` +
+        `</div>`;
+      row.addEventListener('click', (e) => {
         if (e.target.closest('[data-play-pl]')) {
           e.stopPropagation();
           quickPlayPlaylist(chart.id, chart.name);
@@ -1182,27 +1213,30 @@ async function renderHome(seq) {
         }
         navigate(`#/playlist/${chart.id}`);
       });
-      grid.appendChild(card);
+      grid.appendChild(row);
     });
     v.appendChild(sec);
   }
 
-  // 2. 推荐歌单
+  // 2. 推荐歌单 (2px Sleeves + Peeking Translucent Vinyl)
   if (data.playlists?.length) {
     const sec = document.createElement('section');
     sec.className = 'sec';
-    sec.innerHTML = `<div class="sec-head"><h2>推荐歌单</h2></div><div class="card-grid"></div>`;
-    const grid = sec.querySelector('.card-grid');
-    data.playlists.slice(0, 12).forEach((pl) => {
+    sec.innerHTML = `<div class="sec-head"><h2>推荐歌单</h2></div><div class="sleeve-grid"></div>`;
+    const grid = sec.querySelector('.sleeve-grid');
+    data.playlists.slice(0, 12).forEach((pl, idx) => {
+      const tintCls = `tint-${idx % VINYL_TINTS.length}`;
       const card = document.createElement('article');
-      card.className = 'media-card';
+      card.className = `sleeve-item ${tintCls}`;
       const cnt = formatCount(pl.playCount);
       card.innerHTML =
-        `<div class="media-cover"><img src="${esc(pl.cover || PLACEHOLDER_COVER)}" alt="" loading="lazy" />` +
-          (cnt ? `<span class="play-badge">▶ ${esc(cnt)}</span>` : '') +
-          `<button type="button" class="card-play-fab" data-play-pl="${esc(pl.id)}" aria-label="播放${esc(pl.name)}">${makePlayFabSvg()}</button>` +
+        `<div class="sleeve-stage ${tintCls}">` +
+          `<div class="sleeve-cover"><img src="${esc(pl.cover || PLACEHOLDER_COVER)}" alt="" loading="lazy" /></div>` +
+          `<div class="vinyl-disc" aria-hidden="true"><span class="vinyl-label"></span></div>` +
+          `<button type="button" class="sleeve-play-fab" data-play-pl="${esc(pl.id)}" aria-label="播放${esc(pl.name)}">${makePlayFabSvg()}</button>` +
         `</div>` +
-        `<div class="media-title" title="${esc(pl.name)}">${esc(pl.name)}</div>`;
+        `<div class="sleeve-title" title="${esc(pl.name)}">${esc(pl.name)}</div>` +
+        (cnt ? `<div class="sleeve-meta">${esc(cnt)} SPINS</div>` : '');
       card.addEventListener('click', (e) => {
         if (e.target.closest('[data-play-pl]')) {
           e.stopPropagation();
@@ -1224,11 +1258,11 @@ async function renderHome(seq) {
     const grid = sec.querySelector('.artist-grid');
     data.artists.slice(0, 12).forEach((a) => {
       const card = document.createElement('article');
-      card.className = 'artist-card';
+      card.className = 'artist-item';
       card.innerHTML =
         `<div class="artist-avatar"><img src="${esc(a.avatar || PLACEHOLDER_COVER)}" alt="" loading="lazy" /></div>` +
         `<div class="artist-name">${esc(a.name)}</div>` +
-        `<div class="artist-meta">${a.musicSize ? `${a.musicSize} 首作品` : '热门歌手'}</div>`;
+        `<div class="artist-meta">${a.musicSize ? `${a.musicSize} TRACKS` : 'ARTIST'}</div>`;
       card.addEventListener('click', () => navigate(`#/artist/${a.id}`));
       grid.appendChild(card);
     });
@@ -1239,7 +1273,7 @@ async function renderHome(seq) {
   if (state.recent.length) {
     const sec = document.createElement('section');
     sec.className = 'sec';
-    sec.innerHTML = `<div class="sec-head"><h2>最近播放</h2><a class="sec-more" href="#/recent">全部 (${state.recent.length})</a></div>`;
+    sec.innerHTML = `<div class="sec-head"><h2>最近播放</h2><a class="sec-more" href="#/recent">全部 (${state.recent.length}) →</a></div>`;
     sec.appendChild(renderTrackTable(state.recent.slice(0, 5), { mode: 'collection' }));
     v.appendChild(sec);
   }
@@ -1248,7 +1282,7 @@ async function renderHome(seq) {
   if (state.favSongs.length) {
     const sec = document.createElement('section');
     sec.className = 'sec';
-    sec.innerHTML = `<div class="sec-head"><h2>我的收藏</h2><a class="sec-more" href="#/favorites">全部 (${state.favSongs.length})</a></div>`;
+    sec.innerHTML = `<div class="sec-head"><h2>我的收藏</h2><a class="sec-more" href="#/favorites">全部 (${state.favSongs.length}) →</a></div>`;
     sec.appendChild(renderTrackTable(state.favSongs.slice(0, 5), { mode: 'collection' }));
     v.appendChild(sec);
   }
@@ -1256,73 +1290,45 @@ async function renderHome(seq) {
 
 function renderHomeQuickTiles(container) {
   if (!container) return;
-  const latestFav = state.favSongs[0];
-  const latestRecent = state.recent[0];
-  const tiles = [
-    {
-      title: '我的收藏',
-      sub: state.favSongs.length ? `${state.favSongs.length} 首喜爱单曲` : '点击星标收藏歌曲',
-      cls: 't-fav',
-      cover: latestFav?.artwork,
-      svg: `<svg viewBox="0 0 24 24" width="24" height="24" fill="#fff"><path d="${STAR_ON_D}"/></svg>`,
-      href: '#/favorites',
-    },
-    {
-      title: '最近播放',
-      sub: state.recent.length ? `${state.recent.length} 首听歌足迹` : '播放后自动记录',
-      cls: 't-recent',
-      cover: latestRecent?.artwork,
-      svg: '<svg class="ico" viewBox="0 0 24 24" width="24" height="24" style="color:#fff"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg>',
-      href: '#/recent',
-    },
-    {
-      title: '飙升榜',
-      sub: '每日热度飙升单曲',
-      cls: 't-rise',
-      svg: '<svg class="ico" viewBox="0 0 24 24" width="24" height="24" style="color:#fff"><path d="M4 17 10 11l4 4 6-8M15 7h5v5"/></svg>',
-      href: '#/playlist/19723756',
-    },
-    {
-      title: '热歌榜',
-      sub: '全站热门 TOP 200',
-      cls: 't-hot',
-      svg: '<svg class="ico" viewBox="0 0 24 24" width="24" height="24" style="color:#fff"><path d="M5 20V12M10 20V5M15 20v-9M20 20v-5"/></svg>',
-      href: '#/playlist/3778678',
-    },
+  const cells = [
+    { title: '我的收藏', sub: state.favSongs.length ? `${state.favSongs.length} SAVED` : 'FAVORITES', tint: 'tint-0', href: '#/favorites' },
+    { title: '最近播放', sub: state.recent.length ? `${state.recent.length} PLAYED` : 'ROTATION', tint: 'tint-1', href: '#/recent' },
+    { title: '飙升榜', sub: 'RISING · TOP 100', tint: 'tint-2', href: '#/playlist/19723756' },
+    { title: '热歌榜', sub: 'HOT · TOP 200', tint: 'tint-4', href: '#/playlist/3778678' },
   ];
   container.innerHTML = '';
-  tiles.forEach((t) => {
-    const btn = document.createElement('a');
-    btn.className = 'quick-tile';
-    btn.href = t.href;
-    btn.innerHTML =
-      `<div class="quick-thumb ${t.cls}">${t.cover ? `<img src="${esc(t.cover)}" alt="" />` : t.svg}</div>` +
-      `<div class="quick-meta"><strong>${esc(t.title)}</strong><span>${esc(t.sub)}</span></div>`;
-    container.appendChild(btn);
+  cells.forEach((c) => {
+    const a = document.createElement('a');
+    a.className = `quick-cell ${c.tint}`;
+    a.href = c.href;
+    a.innerHTML = `<span class="quick-dot" aria-hidden="true"></span><div class="quick-meta"><strong>${esc(c.title)}</strong><span>${esc(c.sub)}</span></div>`;
+    container.appendChild(a);
   });
 }
 
 async function renderCharts(seq) {
   const v = els.view;
   v.innerHTML =
-    `<div class="page-header"><div><h1 class="page-title">排行榜</h1><p class="page-sub">网易云音乐官方精选榜单，点击即可收听</p></div></div>` +
+    `<div class="page-header"><div><p class="eyebrow">CHARTS · PRESSINGS</p><h1 class="page-title">排行榜</h1></div></div>` +
     `<div class="skeleton-grid">${Array.from({ length: 10 }, () => '<div class="skel skel-card"></div>').join('')}</div>`;
   try {
     const data = state.toplistsAll || (await apiDiscover('toplists'));
     state.toplistsAll = data;
     if (seq !== renderSeq) return;
     const grid = document.createElement('div');
-    grid.className = 'card-grid';
-    (data.toplists || []).slice(0, 32).forEach((item) => {
+    grid.className = 'sleeve-grid';
+    (data.toplists || []).slice(0, 32).forEach((item, idx) => {
+      const tintCls = `tint-${idx % VINYL_TINTS.length}`;
       const card = document.createElement('article');
-      card.className = 'media-card';
+      card.className = `sleeve-item ${tintCls}`;
       card.innerHTML =
-        `<div class="media-cover"><img src="${esc(item.cover || PLACEHOLDER_COVER)}" alt="" loading="lazy" />` +
-          (item.updateFrequency ? `<span class="play-badge">${esc(item.updateFrequency)}</span>` : '') +
-          `<button type="button" class="card-play-fab" data-play-pl="${esc(item.id)}" aria-label="播放${esc(item.name)}">${makePlayFabSvg()}</button>` +
+        `<div class="sleeve-stage ${tintCls}">` +
+          `<div class="sleeve-cover"><img src="${esc(item.cover || PLACEHOLDER_COVER)}" alt="" loading="lazy" /></div>` +
+          `<div class="vinyl-disc" aria-hidden="true"><span class="vinyl-label"></span></div>` +
+          `<button type="button" class="sleeve-play-fab" data-play-pl="${esc(item.id)}" aria-label="播放${esc(item.name)}">${makePlayFabSvg()}</button>` +
         `</div>` +
-        `<div class="media-title">${esc(item.name)}</div>` +
-        `<div class="media-sub">${esc(item.description || '官方榜单')}</div>`;
+        `<div class="sleeve-title">${esc(item.name)}</div>` +
+        `<div class="sleeve-meta">${esc(item.updateFrequency || 'OFFICIAL CHART')}</div>`;
       card.addEventListener('click', (e) => {
         if (e.target.closest('[data-play-pl]')) {
           e.stopPropagation();
@@ -1345,25 +1351,29 @@ async function renderCharts(seq) {
 
 async function renderPlaylistPage(id, seq) {
   const v = els.view;
-  v.innerHTML = `<div class="skel" style="height:220px"></div><div style="display:flex;flex-direction:column;gap:8px">${Array.from({ length: 8 }, () => '<div class="skel skel-row"></div>').join('')}</div>`;
+  v.innerHTML = `<div class="skel" style="height:190px"></div><div style="display:flex;flex-direction:column;gap:8px">${Array.from({ length: 8 }, () => '<div class="skel skel-row"></div>').join('')}</div>`;
   try {
     const data = await apiDiscover('playlist', id);
     if (seq !== renderSeq) return;
     const pl = data.playlist || {};
     const songs = data.songs || [];
+    const tintCls = `tint-${hashTintIndex(id)}`;
     v.innerHTML = '';
 
     const hero = document.createElement('section');
     hero.className = 'collection-hero';
     hero.innerHTML =
-      `<div class="collection-cover"><img src="${esc(pl.cover || PLACEHOLDER_COVER)}" alt="" /></div>` +
+      `<div class="sleeve-unit hero-sleeve ${tintCls}">` +
+        `<div class="sleeve-cover"><img src="${esc(pl.cover || PLACEHOLDER_COVER)}" alt="" /></div>` +
+        `<div class="vinyl-disc" aria-hidden="true"><span class="vinyl-label"></span></div>` +
+      `</div>` +
       `<div class="collection-meta">` +
-        `<span class="collection-tag">${pl.isToplist ? '官方排行榜' : '精选歌单'}</span>` +
+        `<p class="eyebrow">${pl.isToplist ? 'OFFICIAL CHART' : 'CURATED PRESSING'} · ${songs.length} TRACKS</p>` +
         `<h1>${esc(pl.name || '歌单')}</h1>` +
         (pl.description ? `<p class="collection-desc">${esc(pl.description)}</p>` : '') +
         `<div class="collection-actions">` +
-          `<button type="button" class="btn-primary" id="btnPlayAll">${makePlayFabSvg()}<span>播放全部 (${songs.length})</span></button>` +
-          `<button type="button" class="btn-glass" id="btnShuffleAll">随机播放</button>` +
+          `<button type="button" class="btn-ink" id="btnPlayAll">${makePlayFabSvg()}<span>播放全部</span></button>` +
+          `<button type="button" class="btn-paper" id="btnShuffleAll">随机播放</button>` +
         `</div>` +
       `</div>`;
     hero.querySelector('#btnPlayAll').addEventListener('click', () => playList(songs, 0));
@@ -1383,7 +1393,7 @@ async function renderPlaylistPage(id, seq) {
 
 async function renderArtistPage(id, seq) {
   const v = els.view;
-  v.innerHTML = `<div class="skel" style="height:220px"></div><div style="display:flex;flex-direction:column;gap:8px">${Array.from({ length: 8 }, () => '<div class="skel skel-row"></div>').join('')}</div>`;
+  v.innerHTML = `<div class="skel" style="height:190px"></div><div style="display:flex;flex-direction:column;gap:8px">${Array.from({ length: 8 }, () => '<div class="skel skel-row"></div>').join('')}</div>`;
   try {
     const data = await apiDiscover('artist', id);
     if (seq !== renderSeq) return;
@@ -1394,13 +1404,15 @@ async function renderArtistPage(id, seq) {
     const hero = document.createElement('section');
     hero.className = 'collection-hero';
     hero.innerHTML =
-      `<div class="collection-cover is-round"><img src="${esc(a.avatar || PLACEHOLDER_COVER)}" alt="" /></div>` +
+      `<div class="sleeve-unit hero-sleeve is-round">` +
+        `<div class="sleeve-cover"><img src="${esc(a.avatar || PLACEHOLDER_COVER)}" alt="" /></div>` +
+      `</div>` +
       `<div class="collection-meta">` +
-        `<span class="collection-tag">热门歌手</span>` +
+        `<p class="eyebrow">ARTIST · ${songs.length} TOP TRACKS</p>` +
         `<h1>${esc(a.name || '歌手')}</h1>` +
         (a.description ? `<p class="collection-desc">${esc(a.description)}</p>` : '') +
         `<div class="collection-actions">` +
-          `<button type="button" class="btn-primary" id="btnPlayAll">${makePlayFabSvg()}<span>播放热门 (${songs.length})</span></button>` +
+          `<button type="button" class="btn-ink" id="btnPlayAll">${makePlayFabSvg()}<span>播放热门</span></button>` +
         `</div>` +
       `</div>`;
     hero.querySelector('#btnPlayAll').addEventListener('click', () => playList(songs, 0));
@@ -1480,15 +1492,16 @@ function renderFavoritesPage() {
   const hero = document.createElement('section');
   hero.className = 'collection-hero';
   hero.innerHTML =
-    `<div class="collection-cover t-fav" style="background:linear-gradient(135deg,#ff5177,#ff8a5b)">` +
-      (songs[0]?.artwork ? `<img src="${esc(songs[0].artwork)}" alt="" />` : `<svg viewBox="0 0 24 24" width="64" height="64" fill="#fff"><path d="${STAR_ON_D}"/></svg>`) +
+    `<div class="sleeve-unit hero-sleeve tint-0">` +
+      `<div class="sleeve-cover"><img src="${esc(songs[0]?.artwork || PLACEHOLDER_COVER)}" alt="" /></div>` +
+      `<div class="vinyl-disc" aria-hidden="true"><span class="vinyl-label"></span></div>` +
     `</div>` +
     `<div class="collection-meta">` +
-      `<span class="collection-tag">我的音乐库</span>` +
+      `<p class="eyebrow">FAVORITES · ${songs.length} TRACKS</p>` +
       `<h1>我的收藏</h1>` +
-      `<p class="collection-desc">共收藏 ${songs.length} 首歌曲，与播放页星标收藏实时同步</p>` +
+      `<p class="collection-desc">与播放页星标收藏实时同步的珍藏唱片</p>` +
       `<div class="collection-actions">` +
-        `<button type="button" class="btn-primary" id="btnPlayFavAll" ${songs.length ? '' : 'disabled'}>${makePlayFabSvg()}<span>播放全部</span></button>` +
+        `<button type="button" class="btn-ink" id="btnPlayFavAll" ${songs.length ? '' : 'disabled'}>${makePlayFabSvg()}<span>播放全部</span></button>` +
       `</div>` +
     `</div>`;
   hero.querySelector('#btnPlayFavAll')?.addEventListener('click', () => playList(songs, 0));
@@ -1507,16 +1520,17 @@ function renderRecentPage() {
   const hero = document.createElement('section');
   hero.className = 'collection-hero';
   hero.innerHTML =
-    `<div class="collection-cover" style="background:linear-gradient(135deg,#4b83ff,#7b4dff)">` +
-      (songs[0]?.artwork ? `<img src="${esc(songs[0].artwork)}" alt="" />` : '<svg class="ico" viewBox="0 0 24 24" width="60" height="60" style="color:#fff"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg>') +
+    `<div class="sleeve-unit hero-sleeve tint-1">` +
+      `<div class="sleeve-cover"><img src="${esc(songs[0]?.artwork || PLACEHOLDER_COVER)}" alt="" /></div>` +
+      `<div class="vinyl-disc" aria-hidden="true"><span class="vinyl-label"></span></div>` +
     `</div>` +
     `<div class="collection-meta">` +
-      `<span class="collection-tag">听歌足迹</span>` +
+      `<p class="eyebrow">ROTATION · ${songs.length} PLAYED</p>` +
       `<h1>最近播放</h1>` +
-      `<p class="collection-desc">最近听过的 ${songs.length} 首歌曲（最多保留 100 首）</p>` +
+      `<p class="collection-desc">按播放时间倒序记录，最多保留 100 首</p>` +
       `<div class="collection-actions">` +
-        `<button type="button" class="btn-primary" id="btnPlayRecent" ${songs.length ? '' : 'disabled'}>${makePlayFabSvg()}<span>全部播放</span></button>` +
-        `<button type="button" class="btn-glass" id="btnClearRecent" ${songs.length ? '' : 'disabled'}>清空记录</button>` +
+        `<button type="button" class="btn-ink" id="btnPlayRecent" ${songs.length ? '' : 'disabled'}>${makePlayFabSvg()}<span>全部播放</span></button>` +
+        `<button type="button" class="btn-paper" id="btnClearRecent" ${songs.length ? '' : 'disabled'}>清空记录</button>` +
       `</div>` +
     `</div>`;
   hero.querySelector('#btnPlayRecent')?.addEventListener('click', () => playList(songs, 0));
@@ -1541,8 +1555,8 @@ function renderQueuePage() {
   const header = document.createElement('div');
   header.className = 'page-header';
   header.innerHTML =
-    `<div><h1 class="page-title">播放队列</h1><p class="page-sub">当前共 ${state.queue.length} 首待播歌曲</p></div>` +
-    `<button type="button" class="btn-glass" id="btnClearQueuePage" ${state.queue.length ? '' : 'disabled'}>清空队列</button>`;
+    `<div><p class="eyebrow">UP NEXT · ${state.queue.length} TRACKS</p><h1 class="page-title">播放队列</h1></div>` +
+    `<button type="button" class="btn-paper" id="btnClearQueuePage" ${state.queue.length ? '' : 'disabled'}>清空队列</button>`;
   header.querySelector('#btnClearQueuePage')?.addEventListener('click', clearAllQueue);
   v.appendChild(header);
   v.appendChild(renderTrackTable(state.queue, {
@@ -1588,7 +1602,7 @@ function renderCurrentRoute() {
   const activeNav = ['home', 'search', 'charts', 'favorites', 'recent', 'queue'].includes(route.name)
     ? route.name
     : (route.name === 'playlist' ? 'charts' : 'home');
-  $$('.nav-item').forEach((a) => a.classList.toggle('active', a.dataset.route === activeNav));
+  $$('.nav-item, .mobile-nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === activeNav));
 
   if (els.mainScroll) els.mainScroll.scrollTop = 0;
 
@@ -1656,6 +1670,10 @@ function bindEvents() {
 
   els.btnBackHist?.addEventListener('click', () => window.history.back());
   els.btnFwdHist?.addEventListener('click', () => window.history.forward());
+  els.btnTheme?.addEventListener('click', () => {
+    const cur = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    applyTheme(cur === 'dark' ? 'light' : 'dark');
+  });
   els.sidebarNow?.addEventListener('click', () => openNowPlayingSheet());
 
   els.form?.addEventListener('submit', (e) => {
@@ -1870,6 +1888,7 @@ function bindEvents() {
 }
 
 function init() {
+  applyTheme(localStorage.getItem(THEME_KEY) || 'light');
   loadQueue();
   loadFavorites();
   loadRecent();
@@ -1882,23 +1901,6 @@ function init() {
   updateModeButton();
   updateNavCounts();
 
-  if (els.appBackdrop) {
-    appFluidBg = createFluidBackground({
-      sheet: document.documentElement,
-      bg: els.appBackdrop,
-      layer: els.appFluidLayer,
-      base: els.appFluidBase,
-    });
-    appFluidBg.start();
-  }
-  if (els.npSheetBg) {
-    sheetFluidBg = createFluidBackground({
-      sheet: els.npSheet,
-      bg: els.npSheetBg,
-      layer: els.npFluidLayer,
-      base: els.npFluidBase,
-    });
-  }
   if (els.lyricsBox && els.lyricsInner) {
     lyricsEngine = createAppleLyricsEngine({
       container: els.lyricsBox,
