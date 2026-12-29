@@ -1848,7 +1848,7 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
   color: transparent;
   background-image: linear-gradient(
     90deg,
-    var(--active-deep) 0%,
+    var(--ink) 0%,
     var(--ink) calc(var(--wp) - 1%),
     var(--ink-tertiary) calc(var(--wp) + 12%),
     var(--ink-tertiary) 100%
@@ -1888,7 +1888,7 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: var(--active-tint);
+  background: var(--ink);
   opacity: calc(0.25 + var(--dp) * 0.75);
   transform: scale(calc(0.84 + var(--dp) * 0.3));
 }
