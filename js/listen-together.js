@@ -26,7 +26,6 @@
 
   const MY_ROOMS_KEY = 'lx_lt_my_rooms_v2';
   const DISSOLVED_KEY = 'lx_lt_dissolved_v2';
-  const AUDIO_LATENCY_KEY = 'lx_lt_audio_latency_ms_v1';
   const MAX_MY_ROOMS = 24;
   const MAX_DISSOLVED = 100;
 
@@ -95,22 +94,6 @@
     anchorServerTime = Date.now();
   }
 
-  // ---- Audio Output Latency Offset (for Bluetooth / AirPods) ----
-  function getAudioLatencyOffsetMs() {
-    try {
-      const v = Number(localStorage.getItem(AUDIO_LATENCY_KEY) || 0);
-      return Number.isFinite(v) ? Math.max(-300, Math.min(500, Math.round(v))) : 0;
-    } catch {
-      return 0;
-    }
-  }
-
-  function setAudioLatencyOffsetMs(ms) {
-    const clamped = Math.max(-300, Math.min(500, Math.round(Number(ms) || 0)));
-    try { localStorage.setItem(AUDIO_LATENCY_KEY, String(clamped)); } catch { /* ignore */ }
-    return clamped;
-  }
-
   // ---- Drift Median Filter & Adaptive Hard-Seek Threshold ----
   function medianDrift(values) {
     if (!Array.isArray(values) || !values.length) return 0;
@@ -140,7 +123,7 @@
     if (!remote.playing) return base;
     const updatedAt = Number(remote.updatedAtMs) || nowMs;
     const elapsedMs = Math.max(0, nowMs - updatedAt);
-    return base + elapsedMs + getAudioLatencyOffsetMs();
+    return base + elapsedMs;
   }
 
   function buildSeekKey(roomCode, songKey, updatedAtMs, positionMs) {
@@ -310,8 +293,6 @@
     getMedianRTT,
     isClockCalibrated,
     resetClockSync,
-    getAudioLatencyOffsetMs,
-    setAudioLatencyOffsetMs,
     medianDrift,
     getHardSeekThresholdMs,
     computeProportionalRate,

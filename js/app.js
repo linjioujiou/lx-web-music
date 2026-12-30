@@ -2703,45 +2703,6 @@ async function voteSkipRoom() {
   }
 }
 
-function openAudioLatencySheet() {
-  const lt = LT();
-  const cur = lt?.getAudioLatencyOffsetMs ? lt.getAudioLatencyOffsetMs() : 0;
-  const sheet = openLtModal(
-    `<div class="lt-sheet-head"><h3>音频输出延迟微调</h3><button type="button" class="lt-sheet-close" aria-label="关闭">✕</button></div>` +
-    `<div class="lt-sheet-body">` +
-      `<p style="margin:0;font-size:0.88rem;color:var(--ink-secondary)">使用蓝牙耳机 / AirPods 收听时，可适当增加前瞻补偿（正值提前播放），让鼓点与房主严格对齐。</p>` +
-      `<div class="lt-field">` +
-        `<label>当前补偿：<strong id="ltLatVal" style="color:var(--ink)">${cur >= 0 ? '+' : ''}${cur} ms</strong></label>` +
-        `<input type="range" id="ltLatRange" min="-300" max="500" step="10" value="${cur}" style="padding:0;height:auto;border:0;background:transparent" />` +
-      `</div>` +
-      `<div class="lt-choice-row">` +
-        `<button type="button" class="lt-choice-btn ${cur === 0 ? 'is-active' : ''}" data-lat="0">有线 0ms</button>` +
-        `<button type="button" class="lt-choice-btn ${cur === 150 ? 'is-active' : ''}" data-lat="150">蓝牙 +150ms</button>` +
-        `<button type="button" class="lt-choice-btn ${cur === 250 ? 'is-active' : ''}" data-lat="250">AirPods +250ms</button>` +
-      `</div>` +
-      `<div class="lt-sheet-actions-row">` +
-        `<button type="button" class="btn-ink" id="ltLatDone">保存并校准</button>` +
-      `</div>` +
-    `</div>`
-  );
-  if (!sheet) return;
-  const range = sheet.querySelector('#ltLatRange');
-  const valEl = sheet.querySelector('#ltLatVal');
-  const setVal = (v) => {
-    const n = lt?.setAudioLatencyOffsetMs ? lt.setAudioLatencyOffsetMs(v) : Number(v);
-    if (range) range.value = String(n);
-    if (valEl) valEl.textContent = `${n >= 0 ? '+' : ''}${n} ms`;
-    sheet.querySelectorAll('[data-lat]').forEach((b) => b.classList.toggle('is-active', Number(b.dataset.lat) === n));
-  };
-  range?.addEventListener('input', () => setVal(range.value));
-  sheet.querySelectorAll('[data-lat]').forEach((b) => b.addEventListener('click', () => setVal(b.dataset.lat)));
-  sheet.querySelector('#ltLatDone')?.addEventListener('click', () => {
-    closeLtModal();
-    if (isRoomGuest()) forceSyncRoom();
-    else toast('音频延迟补偿已保存');
-  });
-}
-
 async function leaveRoom({ restoreSnapshot = true, silentNav = false } = {}) {
   const code = state.room.code;
   const wasGuest = !state.room.isOwner;
@@ -3223,7 +3184,7 @@ function refreshRoomUIOnly() {
       `<div class="room-now-meta">` +
         `<div class="lt-telemetry-row">` +
           `<span class="lt-telemetry-chip"><span class="room-live-dot"></span><span id="roomSyncTelemetry">${owner ? (state.room.isTempHost ? '临时主持 · 实时广播' : '房主控场 · 实时广播') : (state.room.guestLocallyPaused ? '本地已暂停' : (state.room.syncModeLabel || '跟听同步中'))}</span></span>` +
-          `<button type="button" class="lt-telemetry-rtt" id="roomSyncRtt" title="点击微调蓝牙/耳机音频输出延迟" style="cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px">${state.room.lastRttMs ? `RTT ${state.room.lastRttMs}ms` : '延迟校准'}${LT()?.getAudioLatencyOffsetMs?.() ? ` · ${LT().getAudioLatencyOffsetMs() > 0 ? '+' : ''}${LT().getAudioLatencyOffsetMs()}ms` : ''}</button>` +
+          `<span class="lt-telemetry-rtt" id="roomSyncRtt">${state.room.lastRttMs ? `RTT ${state.room.lastRttMs}ms` : ''}</span>` +
         `</div>` +
         `<h3>${esc(curSong ? curSong.title : '房间暂无正在播放的歌曲')}</h3>` +
         `<p>${esc(curSong ? curSong.artist : (owner ? '点击“房内选歌”或从首页/榜单选歌即可开启全房同步' : '等待房主放歌，你也可以点击“向房主点歌”'))}</p>` +
@@ -3241,7 +3202,6 @@ function refreshRoomUIOnly() {
     nowBox.querySelector('#btnRoomNext')?.addEventListener('click', playNext);
     nowBox.querySelector('#btnRoomForceSync')?.addEventListener('click', forceSyncRoom);
     nowBox.querySelector('#btnRoomVoteSkip')?.addEventListener('click', voteSkipRoom);
-    nowBox.querySelector('#roomSyncRtt')?.addEventListener('click', openAudioLatencySheet);
     nowBox.querySelector('#btnRoomOpenDetail')?.addEventListener('click', () => openNowPlayingSheet());
   }
 
