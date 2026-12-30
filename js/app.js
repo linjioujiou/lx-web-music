@@ -1312,7 +1312,6 @@ async function renderHome(seq) {
         `<div class="chart-body"><div class="chart-head"><strong>${esc(chart.name)}</strong><span>${esc(chart.updateFrequency || 'DAILY')}</span></div>` +
         `<ol class="chart-tracks">${tracksHtml}</ol></div>` +
         `<div class="chart-side">` +
-          `<span class="swatch-dot" aria-hidden="true"></span>` +
           `<button type="button" class="mini-spin-btn" data-play-pl="${esc(chart.id)}" aria-label="播放${esc(chart.name)}">${makePlayFabSvg()}</button>` +
         `</div>`;
       row.addEventListener('click', (e) => {
