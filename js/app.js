@@ -124,6 +124,8 @@ const state = {
     seekLatencyEwmaMs: 0,
     lastSeekKey: '',
     lastSeekAtMs: 0,
+    serverOffsetMs: 0,
+    lastHostAnchorAt: 0,
     preRoomSnapshot: null,
     squareRooms: [],
     squareLoading: false,
@@ -572,7 +574,7 @@ function playbackQualityLadder(source, requested) {
   return [requested, ...list.slice().reverse().filter((q) => q !== requested)];
 }
 
-function playResolvedUrl(url, timeoutMs = 15000) {
+function playResolvedUrl(url, { timeoutMs = 15000, autoPlay = true } = {}) {
   const playbackUrl = location.protocol === 'https:' && url.startsWith('http:')
     ? 'https:' + url.slice(5)
     : url;
@@ -583,22 +585,32 @@ function playResolvedUrl(url, timeoutMs = 15000) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      audio.removeEventListener('playing', onPlaying);
+      audio.removeEventListener('playing', onReady);
+      audio.removeEventListener('canplay', onReady);
+      audio.removeEventListener('loadedmetadata', onMeta);
       audio.removeEventListener('error', onError);
       if (cancelActivePlayback === cancel) cancelActivePlayback = null;
       if (err) reject(err);
       else resolve();
     };
-    const onPlaying = () => finish();
+    const onReady = () => finish();
+    const onMeta = () => { if (!autoPlay) finish(); };
     const onError = () => finish(new Error('音频链接加载失败'));
     const timer = setTimeout(() => finish(new Error('音频加载超时')), timeoutMs);
 
-    audio.addEventListener('playing', onPlaying, { once: true });
+    if (autoPlay) {
+      audio.addEventListener('playing', onReady, { once: true });
+    } else {
+      audio.addEventListener('loadedmetadata', onMeta, { once: true });
+      audio.addEventListener('canplay', onReady, { once: true });
+    }
     audio.addEventListener('error', onError, { once: true });
     cancelActivePlayback = cancel;
     audio.src = playbackUrl;
     audio.load();
-    audio.play().catch(finish);
+    if (autoPlay) {
+      audio.play().catch(finish);
+    }
   });
 }
 
@@ -845,10 +857,13 @@ async function playCurrent(options = {}) {
         if (!data.url || attemptedUrls.has(data.url)) continue;
         attemptedUrls.add(data.url);
         candidateLoaded = true;
-        await playResolvedUrl(data.url);
+        await playResolvedUrl(data.url, { autoPlay: options.autoPlay !== false });
         if (requestId !== playbackRequestId) return;
-        if (resumeAt > 0 && Number.isFinite(audio.duration)) {
-          audio.currentTime = Math.min(resumeAt, Math.max(0, audio.duration - 1));
+        const liveTargetSec = options.fromRoom && state.room.playback
+          ? computeLiveRoomTargetSec(state.room.playback)
+          : resumeAt;
+        if (liveTargetSec > 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
+          audio.currentTime = Math.min(liveTargetSec, Math.max(0, audio.duration - 0.5));
         }
         if (options.autoPlay === false) {
           audio.pause();
@@ -857,8 +872,8 @@ async function playCurrent(options = {}) {
         pushRecent(song);
         syncQualityBadge(actualQuality);
         updatePlayUI();
-        if (!options.fromRoom && !roomApplyingRemote && state.room.code) {
-          pushRoomPlayback(`${state.room.name} 切换到了《${song.title}》`);
+        if (!options.fromRoom && !roomApplyingRemote && isRoomOwner()) {
+          pushRoomPlayback(`房主切换到了《${song.title}》`);
         }
         const downgraded = actualQuality !== selectedQuality;
         if (!options.fromRoom) {
@@ -874,6 +889,16 @@ async function playCurrent(options = {}) {
         if (err?.name === 'AbortError' || requestId !== playbackRequestId) return;
         if (err?.name === 'NotAllowedError' && options.fromRoom) {
           state.room.needsAutoplayUnlock = true;
+          const liveTargetSec = state.room.playback ? computeLiveRoomTargetSec(state.room.playback) : resumeAt;
+          if (liveTargetSec > 0) {
+            const seekWhenReady = () => {
+              if (Number.isFinite(audio.duration) && audio.duration > 0) {
+                audio.currentTime = Math.min(liveTargetSec, Math.max(0, audio.duration - 0.5));
+              }
+            };
+            if (Number.isFinite(audio.duration) && audio.duration > 0) seekWhenReady();
+            else audio.addEventListener('loadedmetadata', seekWhenReady, { once: true });
+          }
           updatePlayUI();
           if (state.route.name === 'room') refreshRoomUIOnly();
           toast('浏览器限制了自动播放，请点击“同步播放”', 3600);
@@ -1965,6 +1990,182 @@ function resetActiveRoomState() {
   updateRoomBadges();
 }
 
+function computeLiveRoomTargetSec(pb) {
+  if (!pb) return 0;
+  const lt = LT();
+  const estServerNow = Date.now() + (state.room.serverOffsetMs || 0);
+  const projectedMs = lt?.projectRemotePosition
+    ? lt.projectRemotePosition(pb, estServerNow)
+    : Math.max(0, Number(pb.positionMs) || 0) + (pb.playing ? Math.max(0, estServerNow - (pb.updatedAtMs || estServerNow)) : 0);
+  const leadMs = pb.playing && lt?.seekLatencyLeadMs ? lt.seekLatencyLeadMs(state.room.seekLatencyEwmaMs) : 0;
+  return Math.max(0, (projectedMs + leadMs) / 1000);
+}
+
+function maybeAnchorHostPlayback(serverNow) {
+  if (!isRoomOwner() || roomApplyingRemote || playbackBusy) return;
+  const pb = state.room.playback;
+  const curSong = state.queue[state.currentIndex] || null;
+  if (!curSong || !audio.src) return;
+  const localPlaying = Boolean(!audio.paused && !audio.ended);
+  const localPosMs = Math.round((Number.isFinite(audio.currentTime) ? audio.currentTime : 0) * 1000);
+  const now = Date.now();
+  if (!pb) {
+    pushRoomPlayback('');
+    return;
+  }
+  const pbSong = pb.queue?.[pb.currentIndex] || null;
+  const songChanged = !pbSong || songKey(pbSong) !== songKey(curSong);
+  const playChanged = Boolean(pb.playing) !== localPlaying;
+  const projectedMs = LT()?.projectRemotePosition ? LT().projectRemotePosition(pb, serverNow) : (pb.positionMs || 0);
+  const drifted = Math.abs(localPosMs - projectedMs) > 1600;
+  const staleAnchor = localPlaying && (now - (state.room.lastHostAnchorAt || 0) > 10000);
+  if (songChanged || playChanged || drifted || staleAnchor) {
+    pushRoomPlayback('');
+  }
+}
+
+function syncGuestToPlayback(pb, serverNow = Date.now(), { forceSync = false } = {}) {
+  if (!pb) return { targetSec: 0, action: 'NONE' };
+  roomApplyingRemote = true;
+  try {
+    const nextQueue = Array.isArray(pb.queue) ? pb.queue : [];
+    const nextIndex = typeof pb.currentIndex === 'number' ? pb.currentIndex : -1;
+    const prevSong = state.queue[state.currentIndex] || null;
+    const hasLoadedAudio = Boolean(audio.src);
+    const localSongKey = hasLoadedAudio && prevSong ? songKey(prevSong) : '';
+    const localPlaying = Boolean(audio.src && !audio.paused && !audio.ended);
+    const localPositionMs = Math.round((Number.isFinite(audio.currentTime) ? audio.currentTime : 0) * 1000);
+
+    state.queue = nextQueue.map((s) => ({ ...s }));
+    state.currentIndex = nextIndex;
+    saveQueue();
+    renderSheetQueue();
+
+    if (nextIndex < 0 || !nextQueue[nextIndex]) {
+      audio.pause();
+      audio.removeAttribute('src');
+      updatePlayUI();
+      updateNowPlaying(null);
+      return { targetSec: 0, action: 'EMPTY' };
+    }
+
+    const lt = LT();
+    const projectedMs = lt?.projectRemotePosition
+      ? lt.projectRemotePosition(pb, serverNow)
+      : Math.max(0, Number(pb.positionMs) || 0) + (pb.playing ? Math.max(0, serverNow - (pb.updatedAtMs || serverNow)) : 0);
+    const leadMs = pb.playing && lt?.seekLatencyLeadMs ? lt.seekLatencyLeadMs(state.room.seekLatencyEwmaMs) : 0;
+    const targetMs = Math.max(0, projectedMs + leadMs);
+    const durationReady = Number.isFinite(audio.duration) && audio.duration > 0;
+    const safeTargetSec = (ms) => {
+      const sec = Math.max(0, (Number(ms) || 0) / 1000);
+      return durationReady ? Math.min(sec, Math.max(0, audio.duration - 0.5)) : sec;
+    };
+
+    const decision = lt?.decideSync
+      ? lt.decideSync({
+          localSongKey,
+          localPlaying,
+          localPositionMs,
+          remote: pb,
+          nowMs: serverNow,
+          guestLocallyPaused: state.room.guestLocallyPaused,
+          force: forceSync,
+        })
+      : {
+          action: localSongKey === songKey(nextQueue[nextIndex]) ? (pb.playing ? 'RESUME' : 'PAUSE') : 'SWITCH_SONG',
+          targetPositionMs: projectedMs,
+        };
+
+    if (decision.action === 'SWITCH_SONG' || !hasLoadedAudio) {
+      const startedAt = performance.now();
+      Promise.resolve(playCurrent({
+        fromRoom: true,
+        resumeAt: targetMs / 1000,
+        autoPlay: Boolean(pb.playing),
+      })).then(() => {
+        if (lt?.updateSeekLatencyEwma) {
+          state.room.seekLatencyEwmaMs = lt.updateSeekLatencyEwma(
+            state.room.seekLatencyEwmaMs,
+            performance.now() - startedAt
+          );
+        }
+      }).catch(() => {});
+      return { targetSec: targetMs / 1000, action: 'SWITCH_SONG' };
+    }
+
+    const driftMs = Math.abs(targetMs - localPositionMs);
+    const seekThreshold = forceSync ? 350 : 1200;
+
+    if (decision.action === 'RESUME') {
+      if (durationReady && driftMs > seekThreshold) {
+        audio.currentTime = safeTargetSec(targetMs);
+        lyricsEngine?.syncNow?.(audio.currentTime, true);
+      }
+      audio.play().then(() => {
+        state.room.needsAutoplayUnlock = false;
+        updatePlayUI();
+      }).catch(() => {
+        state.room.needsAutoplayUnlock = true;
+        updatePlayUI();
+        if (state.route.name === 'room') refreshRoomUIOnly();
+      });
+      return { targetSec: safeTargetSec(targetMs), action: 'RESUME' };
+    }
+
+    if (decision.action === 'PAUSE') {
+      if (durationReady && driftMs > seekThreshold) {
+        audio.currentTime = safeTargetSec(targetMs);
+        lyricsEngine?.syncNow?.(audio.currentTime, true);
+      }
+      audio.pause();
+      updatePlayUI();
+      return { targetSec: safeTargetSec(targetMs), action: 'PAUSE' };
+    }
+
+    if (decision.action === 'SEEK' || (forceSync && driftMs > 350)) {
+      if (!durationReady) {
+        Promise.resolve(playCurrent({
+          fromRoom: true,
+          resumeAt: targetMs / 1000,
+          autoPlay: Boolean(pb.playing),
+        })).catch(() => {});
+      } else {
+        const seekKey = lt?.buildSeekKey
+          ? lt.buildSeekKey(state.room.code, songKey(nextQueue[nextIndex]), pb.updatedAtMs || 0, targetMs)
+          : `${state.room.code}:${Math.round(targetMs)}`;
+        const canSeek = forceSync || (lt?.shouldApplyRemoteSeek
+          ? lt.shouldApplyRemoteSeek({
+              targetMs,
+              playbackReady: durationReady,
+              seekKey,
+              lastSeekKey: state.room.lastSeekKey,
+              nowMs: Date.now(),
+              lastSeekAtMs: state.room.lastSeekAtMs,
+            })
+          : true);
+        if (canSeek) {
+          const t0 = performance.now();
+          audio.currentTime = safeTargetSec(targetMs);
+          lyricsEngine?.syncNow?.(audio.currentTime, true);
+          state.room.lastSeekKey = seekKey;
+          state.room.lastSeekAtMs = Date.now();
+          if (lt?.updateSeekLatencyEwma) {
+            state.room.seekLatencyEwmaMs = lt.updateSeekLatencyEwma(
+              state.room.seekLatencyEwmaMs,
+              performance.now() - t0
+            );
+          }
+        }
+      }
+      return { targetSec: safeTargetSec(targetMs), action: 'SEEK' };
+    }
+
+    return { targetSec: safeTargetSec(targetMs), action: 'NONE' };
+  } finally {
+    roomApplyingRemote = false;
+  }
+}
+
 function startRoomPolling() {
   stopRoomPolling();
   roomPollTimer = setInterval(async () => {
@@ -1984,8 +2185,19 @@ function startRoomPolling() {
         handleRoomDissolved('一起听房间已过期或已关闭');
         return;
       }
+      if (data?.serverNow) {
+        state.room.serverOffsetMs = data.serverNow - Date.now();
+      }
       if (data?.code === 0 && !data.unchanged && data.room) {
-        applyRemoteRoom(data.room, data.serverNow);
+        if ((data.room.rev || 0) >= (state.room.rev || 0)) {
+          applyRemoteRoom(data.room, data.serverNow);
+        }
+      } else if (data?.code === 0 && data.unchanged) {
+        if (isRoomOwner()) {
+          maybeAnchorHostPlayback(data.serverNow || Date.now());
+        } else if (state.room.playback && !playbackBusy) {
+          syncGuestToPlayback(state.room.playback, data.serverNow || Date.now(), { forceSync: false });
+        }
       }
     } catch {}
   }, 1600);
@@ -2014,7 +2226,11 @@ function pushRoomPlayback(eventText = '') {
         playing: Boolean(audio.src && !audio.paused && !audio.ended),
         playMode: state.mode,
       });
+      if (data?.serverNow) {
+        state.room.serverOffsetMs = data.serverNow - Date.now();
+      }
       if (data?.room) {
+        state.room.lastHostAnchorAt = Date.now();
         state.room.rev = data.room.rev;
         state.room.members = data.room.members || [];
         state.room.orders = data.room.orders || [];
@@ -2047,12 +2263,15 @@ async function forceSyncRoom() {
     }
     if (data?.code === 0 && data.room) {
       state.room.guestLocallyPaused = false;
-      applyRemoteRoom(data.room, data.serverNow, { forceSync: true });
+      const res = applyRemoteRoom(data.room, data.serverNow, { forceSync: true });
       const hasTrack =
         Array.isArray(data.room.playback?.queue) &&
         data.room.playback.currentIndex >= 0 &&
         Boolean(data.room.playback.queue[data.room.playback.currentIndex]);
-      toast(hasTrack ? '已校准到房主最新进度' : '已连接房间，等待房主放歌', 1800);
+      toast(
+        hasTrack ? `已校准至房主进度 ${formatTime(res?.targetSec || 0)}` : '已连接房间，等待房主放歌',
+        1800
+      );
       return;
     }
     toast(data?.message || '同步失败，请稍后重试');
@@ -2063,6 +2282,7 @@ async function forceSyncRoom() {
 }
 
 function applyRemoteRoom(room, serverNow = Date.now(), { forceSync = false, skipPlayback = false } = {}) {
+  state.room.serverOffsetMs = serverNow - Date.now();
   state.room.code = room.code;
   state.room.roomName = room.name || `${room.ownerName || '听友'}的房间`;
   state.room.notice = room.notice || '';
@@ -2095,123 +2315,18 @@ function applyRemoteRoom(room, serverNow = Date.now(), { forceSync = false, skip
     updatedAt: room.updatedAt || serverNow,
   }, state.room.isOwner);
 
+  let syncResult = null;
   const pb = room.playback;
   const shouldFollow = !skipPlayback && pb && (!state.room.isOwner || forceSync);
-
   if (shouldFollow) {
-    roomApplyingRemote = true;
-    try {
-      const nextQueue = Array.isArray(pb.queue) ? pb.queue : [];
-      const nextIndex = typeof pb.currentIndex === 'number' ? pb.currentIndex : -1;
-      const prevSong = state.queue[state.currentIndex] || null;
-      const hasLoadedAudio = Boolean(audio.src);
-      const localSongKey = hasLoadedAudio && prevSong ? songKey(prevSong) : '';
-      const localPlaying = Boolean(audio.src && !audio.paused && !audio.ended);
-      const localPositionMs = Math.round((Number.isFinite(audio.currentTime) ? audio.currentTime : 0) * 1000);
-
-      state.queue = nextQueue.map((s) => ({ ...s }));
-      state.currentIndex = nextIndex;
-      saveQueue();
-      renderSheetQueue();
-
-      if (nextIndex < 0 || !nextQueue[nextIndex]) {
-        audio.pause();
-        audio.removeAttribute('src');
-        updatePlayUI();
-        updateNowPlaying(null);
-      } else {
-        const lt = LT();
-        const decision = lt?.decideSync
-          ? lt.decideSync({
-              localSongKey,
-              localPlaying,
-              localPositionMs,
-              remote: pb,
-              nowMs: serverNow,
-              guestLocallyPaused: state.room.guestLocallyPaused,
-              force: forceSync,
-            })
-          : {
-              action: localSongKey === songKey(nextQueue[nextIndex]) ? (pb.playing ? 'RESUME' : 'PAUSE') : 'SWITCH_SONG',
-              targetPositionMs: Number(pb.positionMs) || 0,
-            };
-
-        const leadMs = lt?.seekLatencyLeadMs ? lt.seekLatencyLeadMs(state.room.seekLatencyEwmaMs) : 0;
-        const durationReady = Number.isFinite(audio.duration) && audio.duration > 0;
-        const safeTargetSec = (ms) => {
-          const sec = Math.max(0, (Number(ms) || 0) / 1000);
-          return durationReady ? Math.min(sec, Math.max(0, audio.duration - 0.5)) : sec;
-        };
-
-        if (decision.action === 'SWITCH_SONG' || !hasLoadedAudio) {
-          const targetSec = Math.max(0, ((decision.targetPositionMs || 0) + (pb.playing ? leadMs : 0)) / 1000);
-          const startedAt = performance.now();
-          Promise.resolve(playCurrent({ fromRoom: true, resumeAt: targetSec, autoPlay: Boolean(pb.playing) })).then(() => {
-            if (lt?.updateSeekLatencyEwma) {
-              state.room.seekLatencyEwmaMs = lt.updateSeekLatencyEwma(
-                state.room.seekLatencyEwmaMs,
-                performance.now() - startedAt
-              );
-            }
-          }).catch(() => {});
-        } else if (decision.action === 'RESUME') {
-          const targetMs = (decision.targetPositionMs || 0) + leadMs;
-          if (durationReady && Math.abs(targetMs - localPositionMs) > 1200) {
-            audio.currentTime = safeTargetSec(targetMs);
-          }
-          audio.play().then(() => {
-            state.room.needsAutoplayUnlock = false;
-            updatePlayUI();
-          }).catch(() => {
-            state.room.needsAutoplayUnlock = true;
-            updatePlayUI();
-            if (state.route.name === 'room') refreshRoomUIOnly();
-          });
-        } else if (decision.action === 'PAUSE') {
-          audio.pause();
-          updatePlayUI();
-        } else if (decision.action === 'SEEK') {
-          const targetMs = (decision.targetPositionMs || 0) + (pb.playing ? leadMs : 0);
-          if (!durationReady) {
-            Promise.resolve(playCurrent({ fromRoom: true, resumeAt: targetMs / 1000, autoPlay: Boolean(pb.playing) })).catch(() => {});
-          } else {
-            const seekKey = lt?.buildSeekKey
-              ? lt.buildSeekKey(room.code, songKey(nextQueue[nextIndex]), pb.updatedAtMs || 0, targetMs)
-              : `${room.code}:${Math.round(targetMs)}`;
-            const canSeek = lt?.shouldApplyRemoteSeek
-              ? lt.shouldApplyRemoteSeek({
-                  targetMs,
-                  playbackReady: durationReady,
-                  seekKey,
-                  lastSeekKey: state.room.lastSeekKey,
-                  nowMs: Date.now(),
-                  lastSeekAtMs: state.room.lastSeekAtMs,
-                })
-              : true;
-            if (canSeek || forceSync) {
-              const t0 = performance.now();
-              audio.currentTime = safeTargetSec(targetMs);
-              state.room.lastSeekKey = seekKey;
-              state.room.lastSeekAtMs = Date.now();
-              if (lt?.updateSeekLatencyEwma) {
-                state.room.seekLatencyEwmaMs = lt.updateSeekLatencyEwma(
-                  state.room.seekLatencyEwmaMs,
-                  performance.now() - t0
-                );
-              }
-            }
-          }
-        }
-      }
-    } finally {
-      roomApplyingRemote = false;
-    }
+    syncResult = syncGuestToPlayback(pb, serverNow, { forceSync });
   }
 
   if (state.route.name === 'room') {
     if (state.route.param === state.room.code) refreshRoomUIOnly();
     else renderRoomPage('');
   }
+  return syncResult;
 }
 
 async function createRoomWithOptions({ roomName, notice, privacy, capacity }) {
@@ -3365,11 +3480,20 @@ function bindEvents() {
     });
   }
 
+  audio.addEventListener('seeked', () => {
+    if (isRoomOwner() && !roomApplyingRemote && !playbackBusy) {
+      pushRoomPlayback();
+    }
+  });
+
   // Global keyboard shortcuts
   document.addEventListener('keydown', (e) => {
     const tag = e.target?.tagName;
     const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-    if (e.key === 'Escape' && state.sheetOpen) {
+    if (e.key === 'Escape' && els.ltModalRoot && !els.ltModalRoot.hidden) {
+      e.preventDefault();
+      closeLtModal();
+    } else if (e.key === 'Escape' && state.sheetOpen) {
       e.preventDefault();
       if (state.moreMenuOpen) setMoreMenuOpen(false);
       else closeNowPlayingSheet();
