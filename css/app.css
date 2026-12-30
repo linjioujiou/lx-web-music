@@ -600,13 +600,6 @@ body.is-playing .eq i:nth-child(3) { animation: eq 0.82s ease-in-out 0.3s infini
   transform: scale(0.975);
   transition-duration: var(--press-dur);
 }
-.quick-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--disc-tint, var(--vinyl-persimmon));
-  flex-shrink: 0;
-}
 .quick-meta { min-width: 0; flex: 1; }
 .quick-meta strong {
   display: block;

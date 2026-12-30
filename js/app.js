@@ -1412,7 +1412,7 @@ function renderHomeQuickTiles(container) {
     const a = document.createElement('a');
     a.className = `quick-cell ${c.tint}`;
     a.href = c.href;
-    a.innerHTML = `<span class="quick-dot" aria-hidden="true"></span><div class="quick-meta"><strong>${esc(c.title)}</strong><span>${esc(c.sub)}</span></div>`;
+    a.innerHTML = `<div class="quick-meta"><strong>${esc(c.title)}</strong><span>${esc(c.sub)}</span></div>`;
     container.appendChild(a);
   });
 }
