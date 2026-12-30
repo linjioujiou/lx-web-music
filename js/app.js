@@ -90,6 +90,7 @@ const state = {
   playing: false,
   mode: 'order',
   quality: localStorage.getItem(QUALITY_KEY) || '320k',
+  actualQuality: localStorage.getItem(QUALITY_KEY) || '320k',
   sheetOpen: false,
   sheetPane: 'lyrics',
   showRemaining: true,
@@ -585,10 +586,26 @@ function cancelPendingPlayback() {
   cancelActivePlayback = null;
 }
 
-function syncQualityBadge(quality) {
+function ensureQualitySelectOption(quality, source) {
+  if (!els.qualitySelect) return;
   const q = quality || state.quality || '320k';
+  const list = PLATFORM_QUALITY[source] || PLATFORM_QUALITY[state.queue[state.currentIndex]?.source] || PLATFORM_QUALITY[state.source] || ['128k', '320k', 'flac'];
+  const optionList = list.includes(q) ? list : [...list, q];
+  const currentVals = Array.from(els.qualitySelect.options).map((o) => o.value);
+  if (currentVals.length !== optionList.length || optionList.some((v, idx) => currentVals[idx] !== v)) {
+    els.qualitySelect.innerHTML = optionList
+      .map((item) => `<option value="${item}">${QUALITY_LABELS[item] || item} · ${item}</option>`)
+      .join('');
+  }
+  els.qualitySelect.value = q;
+}
+
+function syncQualityBadge(quality, { syncSelect = true, source } = {}) {
+  const q = quality || state.actualQuality || state.quality || '320k';
+  state.actualQuality = q;
   if (els.npQualityText) els.npQualityText.textContent = QUALITY_BADGE_TEXT[q] || QUALITY_LABELS[q] || q;
   if (els.npMenuQualityVal) els.npMenuQualityVal.textContent = QUALITY_LABELS[q] || q;
+  if (syncSelect) ensureQualitySelectOption(q, source);
 }
 
 function hashTintIndex(str) {
@@ -773,7 +790,12 @@ async function playCurrent(options = {}) {
   const requestId = playbackRequestId;
   const resumeAt = Number(options.resumeAt) || 0;
   const previousPlayback = options.preserveCurrentAudio && audio.src
-    ? { src: audio.currentSrc || audio.src, time: resumeAt, wasPlaying: !audio.paused }
+    ? {
+        src: audio.currentSrc || audio.src,
+        time: resumeAt,
+        wasPlaying: !audio.paused,
+        quality: options.previousQuality || state.actualQuality || state.quality || '320k',
+      }
     : null;
   if (!options.preserveCurrentAudio) audio.pause();
   updateNowPlaying(song);
@@ -789,9 +811,10 @@ async function playCurrent(options = {}) {
     });
   }
 
-  const selectedQuality = els.qualitySelect?.value || state.quality || '320k';
+  const selectedQuality = options.requestedQuality || state.quality || els.qualitySelect?.value || '320k';
   state.quality = selectedQuality;
   localStorage.setItem(QUALITY_KEY, selectedQuality);
+  syncQualityBadge(selectedQuality, { syncSelect: true, source: song.source });
   const qualityCandidates = playbackQualityLadder(song.source, selectedQuality);
   const attemptedUrls = new Set();
   let lastError = null;
@@ -820,7 +843,9 @@ async function playCurrent(options = {}) {
         }
         state.playing = true;
         pushRecent(song);
-        syncQualityBadge(actualQuality);
+        state.quality = actualQuality;
+        localStorage.setItem(QUALITY_KEY, actualQuality);
+        syncQualityBadge(actualQuality, { syncSelect: true, source: song.source });
         updatePlayUI();
         const downgraded = actualQuality !== selectedQuality;
         toast(
@@ -850,6 +875,9 @@ async function playCurrent(options = {}) {
         }
       }, { once: true });
       if (previousPlayback.wasPlaying) await audio.play().catch(() => {});
+      state.quality = previousPlayback.quality;
+      localStorage.setItem(QUALITY_KEY, previousPlayback.quality);
+      syncQualityBadge(previousPlayback.quality, { syncSelect: true, source: song.source });
       updatePlayUI();
       toast('该音质不可用，已保持当前音质');
       return;
@@ -1850,18 +1878,30 @@ function bindEvents() {
     els.npVolBar.addEventListener('pointercancel', endDrag);
   }
 
-  els.qualitySelect?.addEventListener('change', () => {
-    state.quality = els.qualitySelect.value;
-    localStorage.setItem(QUALITY_KEY, state.quality);
-    syncQualityBadge(state.quality);
-    const label = QUALITY_LABELS[state.quality] || state.quality;
+  const applyQualityChange = (nextQ, src) => {
+    if (!nextQ) return;
+    const prevQ = state.actualQuality || state.quality || '320k';
+    state.quality = nextQ;
+    localStorage.setItem(QUALITY_KEY, nextQ);
+    syncQualityBadge(nextQ, { syncSelect: true, source: src });
+    const label = QUALITY_LABELS[nextQ] || nextQ;
     const currentSong = state.queue[state.currentIndex];
     if (currentSong && audio.src) {
       toast(`正在切换到 ${label}`, 0);
-      playCurrent({ resumeAt: audio.currentTime || 0, preserveCurrentAudio: true });
+      playCurrent({
+        resumeAt: audio.currentTime || 0,
+        preserveCurrentAudio: true,
+        requestedQuality: nextQ,
+        previousQuality: prevQ,
+      });
     } else {
       toast(`默认音质已设为 ${label}`);
     }
+  };
+
+  els.qualitySelect?.addEventListener('change', () => {
+    const currentSong = state.queue[state.currentIndex];
+    applyQualityChange(els.qualitySelect.value, currentSong?.source || state.source || 'wy');
   });
 
   audio.addEventListener('timeupdate', () => {
@@ -1920,19 +1960,10 @@ function bindEvents() {
     const currentSong = state.queue[state.currentIndex];
     const src = currentSong?.source || state.source || 'wy';
     const list = PLATFORM_QUALITY[src] || ['128k', '320k', 'flac'];
-    const nextQ = list[(list.indexOf(state.quality) + 1) % list.length];
-    if (!nextQ) return;
-    state.quality = nextQ;
-    if (els.qualitySelect) els.qualitySelect.value = nextQ;
-    localStorage.setItem(QUALITY_KEY, nextQ);
-    syncQualityBadge(nextQ);
-    const label = QUALITY_LABELS[nextQ] || nextQ;
-    if (currentSong && audio.src) {
-      toast(`正在切换到 ${label}`, 0);
-      playCurrent({ resumeAt: audio.currentTime || 0, preserveCurrentAudio: true });
-    } else {
-      toast(`音质已切换为 ${label}`);
-    }
+    const currentQ = state.actualQuality || state.quality || '320k';
+    const currentIdx = list.indexOf(currentQ);
+    const nextQ = list[(currentIdx + 1) % list.length];
+    applyQualityChange(nextQ, src);
   });
 
   els.npDurTime?.addEventListener('click', () => {
