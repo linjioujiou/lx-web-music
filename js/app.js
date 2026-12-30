@@ -126,6 +126,8 @@ const state = {
     lastSeekAtMs: 0,
     serverOffsetMs: 0,
     lastHostAnchorAt: 0,
+    failedSongKey: '',
+    failedRetryAfterMs: 0,
     preRoomSnapshot: null,
     squareRooms: [],
     squareLoading: false,
@@ -574,11 +576,48 @@ function playbackQualityLadder(source, requested) {
   return [requested, ...list.slice().reverse().filter((q) => q !== requested)];
 }
 
-function playResolvedUrl(url, { timeoutMs = 15000, autoPlay = true } = {}) {
-  const playbackUrl = location.protocol === 'https:' && url.startsWith('http:')
+function seekAudioReliably(targetSec) {
+  const sec = Number(targetSec);
+  if (!Number.isFinite(sec) || sec < 0) return false;
+  const applySeek = () => {
+    if (!Number.isFinite(audio.duration) || audio.duration <= 0) return false;
+    const clamped = Math.min(sec, Math.max(0, audio.duration - 0.5));
+    try {
+      audio.currentTime = clamped;
+      if (els.curTime) els.curTime.textContent = formatTime(clamped);
+      if (els.npCurTime) els.npCurTime.textContent = formatTime(clamped);
+      if (els.seekBar) {
+        const ratio = clamped / audio.duration;
+        els.seekBar.value = String(Math.round(ratio * 1000));
+        setRangeProgress(els.seekBar, ratio);
+      }
+      lyricsEngine?.syncNow?.(clamped, true);
+      // Verify browser didn't silently snap back to 0 on early stream seek
+      if (clamped > 2) {
+        setTimeout(() => {
+          if (audio.src && Number.isFinite(audio.duration) && audio.duration > 0 && Math.abs((audio.currentTime || 0) - clamped) > 3 && (audio.currentTime || 0) < 1.5) {
+            try { audio.currentTime = clamped; } catch {}
+          }
+        }, 220);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (Number.isFinite(audio.duration) && audio.duration > 0) {
+    return applySeek();
+  }
+  audio.addEventListener('loadedmetadata', applySeek, { once: true });
+  return true;
+}
+
+function playResolvedUrl(url, { timeoutMs = 15000, autoPlay = true, allowProxyFallback = true } = {}) {
+  const directUrl = location.protocol === 'https:' && url.startsWith('http:')
     ? 'https:' + url.slice(5)
     : url;
-  return new Promise((resolve, reject) => {
+
+  const tryPlay = (playbackUrl) => new Promise((resolve, reject) => {
     let settled = false;
     const cancel = () => finish(new DOMException('Playback superseded', 'AbortError'));
     const finish = (err) => {
@@ -611,6 +650,15 @@ function playResolvedUrl(url, { timeoutMs = 15000, autoPlay = true } = {}) {
     if (autoPlay) {
       audio.play().catch(finish);
     }
+  });
+
+  return tryPlay(directUrl).catch((err) => {
+    if (!allowProxyFallback || err?.name === 'AbortError' || err?.name === 'NotAllowedError') {
+      throw err;
+    }
+    if (url.startsWith('/api/audio')) throw err;
+    const proxyUrl = `/api/audio?url=${encodeURIComponent(url)}`;
+    return tryPlay(proxyUrl);
   });
 }
 
@@ -858,17 +906,19 @@ async function playCurrent(options = {}) {
         attemptedUrls.add(data.url);
         candidateLoaded = true;
         await playResolvedUrl(data.url, { autoPlay: options.autoPlay !== false });
-        if (requestId !== playbackRequestId) return;
+        if (requestId !== playbackRequestId) return false;
         const liveTargetSec = options.fromRoom && state.room.playback
           ? computeLiveRoomTargetSec(state.room.playback)
           : resumeAt;
-        if (liveTargetSec > 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
-          audio.currentTime = Math.min(liveTargetSec, Math.max(0, audio.duration - 0.5));
+        if (liveTargetSec > 0) {
+          seekAudioReliably(liveTargetSec);
         }
         if (options.autoPlay === false) {
           audio.pause();
         }
         state.playing = !audio.paused;
+        state.room.failedSongKey = '';
+        state.room.failedRetryAfterMs = 0;
         pushRecent(song);
         syncQualityBadge(actualQuality);
         updatePlayUI();
@@ -884,25 +934,17 @@ async function playCurrent(options = {}) {
             2200
           );
         }
-        return;
+        return true;
       } catch (err) {
-        if (err?.name === 'AbortError' || requestId !== playbackRequestId) return;
+        if (err?.name === 'AbortError' || requestId !== playbackRequestId) return false;
         if (err?.name === 'NotAllowedError' && options.fromRoom) {
           state.room.needsAutoplayUnlock = true;
           const liveTargetSec = state.room.playback ? computeLiveRoomTargetSec(state.room.playback) : resumeAt;
-          if (liveTargetSec > 0) {
-            const seekWhenReady = () => {
-              if (Number.isFinite(audio.duration) && audio.duration > 0) {
-                audio.currentTime = Math.min(liveTargetSec, Math.max(0, audio.duration - 0.5));
-              }
-            };
-            if (Number.isFinite(audio.duration) && audio.duration > 0) seekWhenReady();
-            else audio.addEventListener('loadedmetadata', seekWhenReady, { once: true });
-          }
+          if (liveTargetSec > 0) seekAudioReliably(liveTargetSec);
           updatePlayUI();
           if (state.route.name === 'room') refreshRoomUIOnly();
           toast('浏览器限制了自动播放，请点击“同步播放”', 3600);
-          return;
+          return false;
         }
         lastError = err;
         if (candidateLoaded || !previousPlayback) {
@@ -2049,6 +2091,16 @@ function syncGuestToPlayback(pb, serverNow = Date.now(), { forceSync = false } =
       return { targetSec: 0, action: 'EMPTY' };
     }
 
+    const remoteSong = nextQueue[nextIndex];
+    const remoteKey = songKey(remoteSong);
+    if (!forceSync && state.room.failedSongKey === remoteKey && Date.now() < (state.room.failedRetryAfterMs || 0)) {
+      return { targetSec: 0, action: 'COOLDOWN' };
+    }
+    if (forceSync) {
+      state.room.failedSongKey = '';
+      state.room.failedRetryAfterMs = 0;
+    }
+
     const lt = LT();
     const projectedMs = lt?.projectRemotePosition
       ? lt.projectRemotePosition(pb, serverNow)
@@ -2072,25 +2124,35 @@ function syncGuestToPlayback(pb, serverNow = Date.now(), { forceSync = false } =
           force: forceSync,
         })
       : {
-          action: localSongKey === songKey(nextQueue[nextIndex]) ? (pb.playing ? 'RESUME' : 'PAUSE') : 'SWITCH_SONG',
+          action: localSongKey === remoteKey ? (pb.playing ? 'RESUME' : 'PAUSE') : 'SWITCH_SONG',
           targetPositionMs: projectedMs,
         };
 
     if (decision.action === 'SWITCH_SONG' || !hasLoadedAudio) {
       const startedAt = performance.now();
-      Promise.resolve(playCurrent({
+      const pending = Promise.resolve(playCurrent({
         fromRoom: true,
         resumeAt: targetMs / 1000,
         autoPlay: Boolean(pb.playing),
-      })).then(() => {
-        if (lt?.updateSeekLatencyEwma) {
-          state.room.seekLatencyEwmaMs = lt.updateSeekLatencyEwma(
-            state.room.seekLatencyEwmaMs,
-            performance.now() - startedAt
-          );
+      })).then((ok) => {
+        if (ok) {
+          if (lt?.updateSeekLatencyEwma) {
+            state.room.seekLatencyEwmaMs = lt.updateSeekLatencyEwma(
+              state.room.seekLatencyEwmaMs,
+              performance.now() - startedAt
+            );
+          }
+        } else if (!state.room.needsAutoplayUnlock) {
+          state.room.failedSongKey = remoteKey;
+          state.room.failedRetryAfterMs = Date.now() + 15000;
         }
-      }).catch(() => {});
-      return { targetSec: targetMs / 1000, action: 'SWITCH_SONG' };
+        return Boolean(ok);
+      }).catch(() => {
+        state.room.failedSongKey = remoteKey;
+        state.room.failedRetryAfterMs = Date.now() + 15000;
+        return false;
+      });
+      return { targetSec: targetMs / 1000, action: 'SWITCH_SONG', pending };
     }
 
     const driftMs = Math.abs(targetMs - localPositionMs);
@@ -2098,24 +2160,24 @@ function syncGuestToPlayback(pb, serverNow = Date.now(), { forceSync = false } =
 
     if (decision.action === 'RESUME') {
       if (durationReady && driftMs > seekThreshold) {
-        audio.currentTime = safeTargetSec(targetMs);
-        lyricsEngine?.syncNow?.(audio.currentTime, true);
+        seekAudioReliably(safeTargetSec(targetMs));
       }
-      audio.play().then(() => {
+      const pending = audio.play().then(() => {
         state.room.needsAutoplayUnlock = false;
         updatePlayUI();
+        return true;
       }).catch(() => {
         state.room.needsAutoplayUnlock = true;
         updatePlayUI();
         if (state.route.name === 'room') refreshRoomUIOnly();
+        return false;
       });
-      return { targetSec: safeTargetSec(targetMs), action: 'RESUME' };
+      return { targetSec: safeTargetSec(targetMs), action: 'RESUME', pending };
     }
 
     if (decision.action === 'PAUSE') {
       if (durationReady && driftMs > seekThreshold) {
-        audio.currentTime = safeTargetSec(targetMs);
-        lyricsEngine?.syncNow?.(audio.currentTime, true);
+        seekAudioReliably(safeTargetSec(targetMs));
       }
       audio.pause();
       updatePlayUI();
@@ -2124,14 +2186,15 @@ function syncGuestToPlayback(pb, serverNow = Date.now(), { forceSync = false } =
 
     if (decision.action === 'SEEK' || (forceSync && driftMs > 350)) {
       if (!durationReady) {
-        Promise.resolve(playCurrent({
+        const pending = Promise.resolve(playCurrent({
           fromRoom: true,
           resumeAt: targetMs / 1000,
           autoPlay: Boolean(pb.playing),
-        })).catch(() => {});
+        })).then((ok) => Boolean(ok)).catch(() => false);
+        return { targetSec: targetMs / 1000, action: 'SEEK', pending };
       } else {
         const seekKey = lt?.buildSeekKey
-          ? lt.buildSeekKey(state.room.code, songKey(nextQueue[nextIndex]), pb.updatedAtMs || 0, targetMs)
+          ? lt.buildSeekKey(state.room.code, remoteKey, pb.updatedAtMs || 0, targetMs)
           : `${state.room.code}:${Math.round(targetMs)}`;
         const canSeek = forceSync || (lt?.shouldApplyRemoteSeek
           ? lt.shouldApplyRemoteSeek({
@@ -2145,8 +2208,7 @@ function syncGuestToPlayback(pb, serverNow = Date.now(), { forceSync = false } =
           : true);
         if (canSeek) {
           const t0 = performance.now();
-          audio.currentTime = safeTargetSec(targetMs);
-          lyricsEngine?.syncNow?.(audio.currentTime, true);
+          seekAudioReliably(safeTargetSec(targetMs));
           state.room.lastSeekKey = seekKey;
           state.room.lastSeekAtMs = Date.now();
           if (lt?.updateSeekLatencyEwma) {
@@ -2268,10 +2330,20 @@ async function forceSyncRoom() {
         Array.isArray(data.room.playback?.queue) &&
         data.room.playback.currentIndex >= 0 &&
         Boolean(data.room.playback.queue[data.room.playback.currentIndex]);
-      toast(
-        hasTrack ? `已校准至房主进度 ${formatTime(res?.targetSec || 0)}` : '已连接房间，等待房主放歌',
-        1800
-      );
+      if (!hasTrack) {
+        toast('已连接房间，等待房主放歌', 1800);
+        return;
+      }
+      if (res?.pending) {
+        const ok = await res.pending;
+        if (ok) {
+          const liveSec = Number.isFinite(audio.currentTime) ? audio.currentTime : (res.targetSec || 0);
+          toast(`已校准至房主进度 ${formatTime(liveSec)}`, 2000);
+        }
+      } else {
+        const liveSec = Number.isFinite(audio.currentTime) && audio.src ? audio.currentTime : (res?.targetSec || 0);
+        toast(`已校准至房主进度 ${formatTime(liveSec)}`, 2000);
+      }
       return;
     }
     toast(data?.message || '同步失败，请稍后重试');
@@ -2827,6 +2899,10 @@ function refreshRoomUIOnly() {
     const n = state.room.orders.length;
     orderBadge.textContent = String(n);
     orderBadge.hidden = n === 0;
+  }
+  const membersTabBtn = root.querySelector('[data-hub="members"]');
+  if (membersTabBtn) {
+    membersTabBtn.textContent = `在线成员 (${state.room.members.length})`;
   }
 
   const nowBox = $('#roomNowBox', root);
