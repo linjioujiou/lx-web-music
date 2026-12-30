@@ -1,0 +1,41 @@
+name: Auto Update Audio Source
+
+on:
+  schedule:
+    # Run every 3 days at 20:00 UTC (04:00 Asia/Shanghai)
+    - cron: '0 20 */3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Fetch and wrap latest ikun audio source
+        env:
+          IKUN_SCRIPT_URL: ${{ secrets.IKUN_SCRIPT_URL || 'https://c.wwwweb.top/script/lxmusic?key=IKM-P29100001-dvH2e0WUwGU169aI-6o' }}
+        run: node scripts/update-ikun-source.mjs
+
+      - name: Commit and push if updated
+        run: |
+          if git diff --quiet functions/_lib/ikun-v6.js; then
+            echo "Audio source is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          VER=$(grep -oE 'const SCRIPT_VERSION = "[^"]+"' functions/_lib/ikun-v6.js | head -n1 | cut -d'"' -f2)
+          MD5=$(grep -oE 'const SCRIPT_MD5 = "[^"]+"' functions/_lib/ikun-v6.js | head -n1 | cut -d'"' -f2)
+          git add functions/_lib/ikun-v6.js
+          git commit -m "chore: auto-update ikun audio source (${VER:-v6} / ${MD5:0:8})"
+          git push
