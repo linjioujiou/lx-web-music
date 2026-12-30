@@ -22,7 +22,7 @@
 
   function roomSongKey(song) {
     if (!song) return '';
-    return `${song.source || 'wy'}:${song.id || song.songmid || song.hash || ''}`;
+    return `${song.source || 'wy'}:${song.hash || song.songmid || song.id || ''}`;
   }
 
   /**
