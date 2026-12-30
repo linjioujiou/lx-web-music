@@ -2201,7 +2201,7 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
   top: 84px;
   display: flex;
   flex-direction: column;
-  height: clamp(340px, calc(100vh - 296px), 540px);
+  height: clamp(300px, calc(100vh - 336px), 520px);
   padding-left: 24px;
   border-left: 1px solid var(--hairline);
   background: transparent;
@@ -2540,6 +2540,20 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
 .lt-room-row:last-child { border-bottom: 0; }
 .lt-room-row:hover { background: var(--ink-04); }
 .lt-room-row:active { transform: scale(0.992); transition-duration: var(--press-dur); }
+.lt-room-card-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.lt-room-cover {
+  width: 60px;
+  height: 60px;
+  border-radius: var(--radius-sleeve);
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--sleeve);
+  box-shadow: 0 6px 14px rgba(43, 28, 18, 0.16);
+}
 .lt-room-info { min-width: 0; flex: 1; }
 .lt-room-info h3 {
   margin: 0;
