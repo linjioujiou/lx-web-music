@@ -733,12 +733,6 @@ body.is-playing .eq i:nth-child(3) { animation: eq 0.82s ease-in-out 0.3s infini
   align-items: center;
   gap: 10px;
 }
-.swatch-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--disc-tint, var(--vinyl-persimmon));
-}
 .mini-spin-btn {
   width: 34px;
   height: 34px;
@@ -1303,16 +1297,16 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: var(--active-tint);
+  background: var(--ink);
   border: 2px solid var(--paper);
-  box-shadow: 0 1px 4px rgba(43, 28, 18, 0.28);
+  box-shadow: 0 1px 4px rgba(43, 28, 18, 0.22);
 }
 .range::-moz-range-thumb {
   width: 12px;
   height: 12px;
   border: 2px solid var(--paper);
   border-radius: 50%;
-  background: var(--active-tint);
+  background: var(--ink);
 }
 
 .player-right { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
@@ -1620,9 +1614,9 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--active-tint) 82%, transparent);
+  background: var(--ink);
   border: 2px solid var(--paper);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--active-tint) 45%, transparent);
+  box-shadow: 0 2px 8px rgba(43, 28, 18, 0.24);
 }
 .np-scrub-input {
   position: absolute;
