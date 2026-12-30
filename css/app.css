@@ -2311,6 +2311,474 @@ body.is-playing .player-art img { animation: spin 20s linear infinite; }
 }
 .room-chat-send:active { transform: scale(0.92); transition-duration: var(--press-dur); }
 
+/* =========================================================
+   SONIFY LISTEN TOGETHER — SQUARE, HUB, ORDERS & SHEETS
+   ========================================================= */
+.lt-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--hairline);
+}
+.lt-seg {
+  display: inline-flex;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-paper);
+  gap: 2px;
+}
+.lt-seg-btn {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  transition: background-color 180ms ease, color 180ms ease, transform var(--release-dur) var(--spring-bouncy);
+}
+.lt-seg-btn.is-active {
+  background: var(--ink);
+  color: var(--paper);
+}
+.lt-seg-btn:active { transform: scale(0.94); transition-duration: var(--press-dur); }
+.lt-seg-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 5px;
+  border-radius: var(--radius-pill);
+  background: #e04f16;
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 700;
+}
+
+.lt-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.lt-filter-input {
+  flex: 1;
+  min-width: 210px;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+  font-size: 0.88rem;
+  outline: none;
+  box-shadow: var(--shadow-paper);
+}
+.lt-filter-input:focus { border-color: var(--ink); }
+
+/* Active Room Banner (Sonify ActiveRoomBanner) */
+.lt-active-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 14px 18px;
+  border-radius: var(--r-card);
+  background: var(--paper);
+  border: 1px solid var(--ink-14);
+  box-shadow: var(--shadow-paper);
+  cursor: pointer;
+  transition: transform var(--release-dur) var(--spring-snappy), border-color 160ms ease;
+}
+.lt-active-banner:hover { border-color: var(--ink); }
+.lt-active-banner:active { transform: scale(0.99); transition-duration: var(--press-dur); }
+.lt-active-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+.lt-active-cover {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--r-card-in);
+  object-fit: cover;
+  border: 1px solid var(--hairline);
+  flex-shrink: 0;
+}
+.lt-active-meta { min-width: 0; }
+.lt-active-meta h3 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.08rem;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lt-active-meta p {
+  margin: 2px 0 0;
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Animated Waveform Bars (Sonify AnimatedWaveformBars) */
+.lt-wave {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2.5px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.lt-wave i {
+  display: block;
+  width: 2.5px;
+  height: 4px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.lt-wave.is-playing i:nth-child(1) { animation: ltWave 0.72s ease-in-out infinite alternate; }
+.lt-wave.is-playing i:nth-child(2) { animation: ltWave 0.56s ease-in-out 0.16s infinite alternate; }
+.lt-wave.is-playing i:nth-child(3) { animation: ltWave 0.68s ease-in-out 0.32s infinite alternate; }
+@keyframes ltWave {
+  0% { height: 4px; }
+  100% { height: 14px; }
+}
+
+/* Square & My Rooms Grid (ListenRoomCard) */
+.lt-room-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+}
+.lt-room-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--r-card);
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-paper);
+  cursor: pointer;
+  transition: transform var(--release-dur) var(--spring-snappy), border-color 160ms ease, box-shadow 180ms ease;
+}
+.lt-room-card:hover { border-color: var(--ink-14); transform: translateY(-2px); }
+.lt-room-card:active { transform: scale(0.985); transition-duration: var(--press-dur); }
+.lt-room-card.is-current { border-color: var(--ink); }
+.lt-room-card-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.lt-room-cover {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--r-card-in);
+  object-fit: cover;
+  border: 1px solid var(--hairline);
+  flex-shrink: 0;
+  background: var(--canvas);
+}
+.lt-room-info { min-width: 0; flex: 1; }
+.lt-room-info h3 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.06rem;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lt-room-info p {
+  margin: 3px 0 0;
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lt-room-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-tertiary);
+}
+.lt-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  color: var(--ink-secondary);
+}
+.lt-role-pill.is-owner {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+.lt-empty {
+  padding: 40px 20px;
+  text-align: center;
+  border-radius: var(--r-card);
+  border: 1px dashed var(--ink-14);
+  color: var(--ink-secondary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+/* Order Song Rows (Sonify OrderSongRow) */
+.lt-order-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lt-order-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-card-in);
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+}
+.lt-order-cover {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.lt-order-meta { min-width: 0; flex: 1; }
+.lt-order-meta strong {
+  display: block;
+  font-size: 0.9rem;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lt-order-meta span {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lt-order-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Hold-to-Dismiss Room Button (Sonify HoldToDismissRoomButton) */
+.lt-hold-dismiss {
+  position: relative;
+  overflow: hidden;
+  height: 38px;
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(217, 48, 37, 0.34);
+  background: rgba(217, 48, 37, 0.11);
+  color: #c5221f;
+  font-size: 0.84rem;
+  font-weight: 600;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  transition: transform var(--release-dur) var(--spring-bouncy);
+}
+:root[data-theme="dark"] .lt-hold-dismiss {
+  background: rgba(242, 85, 74, 0.18);
+  border-color: rgba(242, 85, 74, 0.38);
+  color: #ff8a80;
+}
+.lt-hold-dismiss.is-holding { transform: scale(0.96); }
+.lt-hold-dismiss.is-shake { animation: ltShake 0.34s ease; }
+@keyframes ltShake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-5px); }
+  50% { transform: translateX(5px); }
+  75% { transform: translateX(-3px); }
+}
+.lt-hold-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--hold, 0%);
+  background: rgba(217, 48, 37, 0.28);
+  pointer-events: none;
+}
+.lt-hold-label { position: relative; z-index: 1; }
+
+/* Sonify Modal Sheets */
+.lt-modal-root {
+  position: fixed;
+  inset: 0;
+  z-index: 180;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(20, 14, 10, 0.44);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  animation: ltFadeIn 180ms ease;
+}
+.lt-modal-root[hidden] { display: none; }
+@keyframes ltFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.lt-sheet {
+  width: min(520px, 100%);
+  max-height: min(82vh, 720px);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r-card);
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+  animation: ltSheetIn 240ms var(--spring-snappy);
+}
+.lt-sheet.is-wide { width: min(640px, 100%); }
+@keyframes ltSheetIn {
+  from { opacity: 0; transform: translateY(16px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.lt-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--hairline);
+}
+.lt-sheet-head h3 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.2rem;
+  font-weight: 500;
+  color: var(--ink);
+}
+.lt-sheet-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--ink-secondary);
+  background: var(--canvas);
+}
+.lt-sheet-close:hover { color: var(--ink); }
+.lt-sheet-body {
+  padding: 18px 20px 22px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.lt-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lt-field label {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-tertiary);
+}
+.lt-field input, .lt-field select {
+  height: 42px;
+  padding: 0 14px;
+  border-radius: var(--r-card-in);
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+  font-size: 0.9rem;
+  outline: none;
+}
+.lt-field input:focus, .lt-field select:focus { border-color: var(--ink); }
+.lt-choice-row {
+  display: flex;
+  gap: 8px;
+}
+.lt-choice-btn {
+  flex: 1;
+  height: 40px;
+  border-radius: var(--r-card-in);
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  color: var(--ink-secondary);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.lt-choice-btn.is-active {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+.lt-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.lt-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-card-in);
+  background: var(--canvas);
+  border: 1px solid transparent;
+}
+.lt-picker-row:hover { border-color: var(--hairline); }
+.lt-sheet-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+.lt-sheet-actions-row {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+
 @media (max-width: 960px) {
   .room-lobby { grid-template-columns: 1fr; }
   .room-lobby-col { padding: 20px 0; }

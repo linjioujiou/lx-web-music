@@ -107,11 +107,29 @@ const state = {
   cache: new Map(),
   room: {
     code: '',
+    roomName: '',
+    notice: '',
+    privacy: 1,
+    capacity: 20,
+    ownerUid: '',
+    ownerName: '',
+    isOwner: false,
     rev: 0,
     members: [],
+    orders: [],
     messages: [],
     playback: null,
     needsAutoplayUnlock: false,
+    guestLocallyPaused: false,
+    seekLatencyEwmaMs: 0,
+    lastSeekKey: '',
+    lastSeekAtMs: 0,
+    preRoomSnapshot: null,
+    squareRooms: [],
+    squareLoading: false,
+    squareFilter: '',
+    pageTab: 'square',
+    hubTab: 'queue',
     uid: '',
     name: '',
   },
@@ -134,6 +152,7 @@ const els = {
   roomNavBadge: $('#roomNavBadge'),
   roomStatusPill: $('#roomStatusPill'),
   roomPillText: $('#roomPillText'),
+  ltModalRoot: $('#ltModalRoot'),
   sidebarNow: $('#sidebarNow'),
   sidebarNowCover: $('#sidebarNowCover'),
   sidebarNowTitle: $('#sidebarNowTitle'),
@@ -896,6 +915,18 @@ async function playCurrent(options = {}) {
 }
 
 function addToQueue(song, playNow = false) {
+  if (isRoomGuest() && playNow) {
+    openGuestPlayConfirmSheet(song, () => {
+      leaveRoom({ restoreSnapshot: false, silentNav: true }).then(() => {
+        addToQueue(song, true);
+      });
+    });
+    return;
+  }
+  if (isRoomGuest() && !playNow) {
+    orderSongToRoom(song);
+    return;
+  }
   const exists = state.queue.findIndex((s) => songKey(s) === songKey(song));
   if (exists >= 0) {
     if (playNow) {
@@ -918,14 +949,23 @@ function addToQueue(song, playNow = false) {
     saveQueue();
     renderSheetQueue();
     toast('已加入播放队列');
-    if (state.room.code && !roomApplyingRemote) {
-      pushRoomPlayback(`${state.room.name} 点歌加入了《${song.title}》`);
+    if (isRoomOwner() && !roomApplyingRemote) {
+      pushRoomPlayback(`房主加入了《${song.title}》`);
     }
   }
 }
 
 function playList(songs, startIndex = 0) {
   if (!Array.isArray(songs) || !songs.length) return;
+  if (isRoomGuest()) {
+    const target = songs[clamp(startIndex, 0, songs.length - 1)];
+    openGuestPlayConfirmSheet(target, () => {
+      leaveRoom({ restoreSnapshot: false, silentNav: true }).then(() => {
+        playList(songs, startIndex);
+      });
+    });
+    return;
+  }
   state.queue = songs.map((s) => ({ ...s }));
   state.currentIndex = clamp(startIndex, 0, state.queue.length - 1);
   saveQueue();
@@ -1014,6 +1054,23 @@ function updatePlayUI() {
 
 async function togglePlay() {
   haptic(8);
+  if (isRoomGuest()) {
+    if (!audio.src || audio.paused) {
+      state.room.guestLocallyPaused = false;
+      state.room.needsAutoplayUnlock = false;
+      await forceSyncRoom();
+      if (audio.src && audio.paused && state.room.playback?.playing) {
+        audio.play().then(() => updatePlayUI()).catch(() => {});
+      }
+    } else {
+      state.room.guestLocallyPaused = true;
+      audio.pause();
+      updatePlayUI();
+      toast('已本地暂停，点击“立即同步”可恢复跟听');
+    }
+    if (state.route.name === 'room') refreshRoomUIOnly();
+    return;
+  }
   if (!audio.src) {
     if (state.queue.length) {
       if (state.currentIndex < 0) state.currentIndex = 0;
@@ -1028,8 +1085,8 @@ async function togglePlay() {
       await audio.play();
       state.room.needsAutoplayUnlock = false;
       updatePlayUI();
-      if (state.room.code && !roomApplyingRemote) {
-        pushRoomPlayback(`${state.room.name} 继续播放`);
+      if (isRoomOwner() && !roomApplyingRemote) {
+        pushRoomPlayback(`房主继续播放`);
       }
     } catch (err) {
       toast(err.message || '播放失败');
@@ -1037,8 +1094,8 @@ async function togglePlay() {
   } else {
     audio.pause();
     updatePlayUI();
-    if (state.room.code && !roomApplyingRemote) {
-      pushRoomPlayback(`${state.room.name} 暂停了播放`);
+    if (isRoomOwner() && !roomApplyingRemote) {
+      pushRoomPlayback(`房主暂停了播放`);
     }
   }
 }
@@ -1733,8 +1790,22 @@ function renderQueuePage() {
 }
 
 /* =========================================================
-   LISTEN TOGETHER ROOM (一起听 — 全员协作实时同步)
+   LISTEN TOGETHER ROOM (Sonify 一起听架构移植版)
+   - 广场 / 我的房间 / 房间存活预览
+   - 房主控场 & 听众跟听 / 点歌审批
+   - Sonify decideSync + EWMA 延迟前瞻补偿 + 幂等 Seek 窗口
+   - 入房前播放快照 & 退房自动恢复 / 长按解散 / 听众房外切歌确认
    ========================================================= */
+const LT = () => window.SonifyListenTogether;
+
+function isRoomOwner() {
+  return Boolean(state.room.code && state.room.isOwner);
+}
+
+function isRoomGuest() {
+  return Boolean(state.room.code && !state.room.isOwner);
+}
+
 function initRoomIdentity() {
   let uid = '';
   try { uid = localStorage.getItem(ROOM_UID_KEY) || ''; } catch {}
@@ -1774,9 +1845,59 @@ function updateRoomBadges() {
     els.roomStatusPill.hidden = !active;
     if (active) {
       els.roomStatusPill.href = `#/room/${state.room.code}`;
-      if (els.roomPillText) els.roomPillText.textContent = `${state.room.code} · ${count}人`;
+      const roleText = state.room.isOwner ? '房主' : '听众';
+      if (els.roomPillText) {
+        els.roomPillText.textContent = `${state.room.roomName || state.room.code} · ${roleText} · ${count}人`;
+      }
     }
   }
+}
+
+function capturePreRoomSnapshot() {
+  if (state.room.preRoomSnapshot) return;
+  state.room.preRoomSnapshot = {
+    queue: state.queue.map((s) => ({ ...s })),
+    currentIndex: state.currentIndex,
+    positionSec: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+    playing: Boolean(audio.src && !audio.paused && !audio.ended),
+    mode: state.mode,
+  };
+}
+
+function restorePreRoomSnapshot() {
+  const snap = state.room.preRoomSnapshot;
+  state.room.preRoomSnapshot = null;
+  if (!snap) return;
+  roomApplyingRemote = true;
+  try {
+    state.queue = Array.isArray(snap.queue) ? snap.queue.map((s) => ({ ...s })) : [];
+    state.currentIndex = typeof snap.currentIndex === 'number' ? snap.currentIndex : -1;
+    state.mode = snap.mode || 'order';
+    saveQueue();
+    updateModeButton();
+    renderSheetQueue();
+    if (state.currentIndex >= 0 && state.queue[state.currentIndex]) {
+      playCurrent({
+        fromRoom: true,
+        resumeAt: snap.positionSec || 0,
+        autoPlay: Boolean(snap.playing),
+      });
+    } else {
+      audio.pause();
+      audio.removeAttribute('src');
+      updatePlayUI();
+      updateNowPlaying(null);
+    }
+  } finally {
+    roomApplyingRemote = false;
+  }
+}
+
+async function apiRoomGet(params) {
+  const qs = new URLSearchParams(params);
+  const res = await fetch(`/api/room?${qs}`, { cache: 'no-store' });
+  const data = await res.json().catch(() => null);
+  return { status: res.status, ok: res.ok, data };
 }
 
 async function apiRoomPost(payload) {
@@ -1788,9 +1909,60 @@ async function apiRoomPost(payload) {
   });
   const data = await res.json().catch(() => null);
   if (!data || !res.ok || data.code !== 0) {
-    throw new Error(data?.message || `房间请求失败 (${res.status})`);
+    const err = new Error(data?.message || `房间请求失败 (${res.status})`);
+    err.status = res.status;
+    err.dissolved = Boolean(data?.dissolved || res.status === 410);
+    throw err;
   }
   return data;
+}
+
+async function loadSquareRooms({ silent = false } = {}) {
+  state.room.squareLoading = !silent;
+  if (!silent && state.route.name === 'room' && !state.route.param) renderRoomSquareList();
+  try {
+    const { ok, data } = await apiRoomGet({ action: 'square' });
+    if (ok && data?.code === 0 && Array.isArray(data.rooms)) {
+      const dissolved = LT()?.loadDissolvedSet() || new Set();
+      state.room.squareRooms = data.rooms.filter((r) => r && r.code && !dissolved.has(r.code));
+    }
+  } catch {}
+  state.room.squareLoading = false;
+  if (state.route.name === 'room' && !state.route.param) renderRoomSquareList();
+}
+
+function handleRoomDissolved(message = '房主已解散该房间') {
+  const code = state.room.code;
+  stopRoomPolling();
+  if (code) LT()?.markRoomDissolved(code);
+  const wasGuest = !state.room.isOwner;
+  resetActiveRoomState();
+  if (wasGuest) restorePreRoomSnapshot();
+  else state.room.preRoomSnapshot = null;
+  toast(message, 3200);
+  if (state.route.name === 'room') {
+    if (location.hash !== '#/room') navigate('#/room');
+    else renderRoomPage('');
+  }
+}
+
+function resetActiveRoomState() {
+  state.room.code = '';
+  state.room.roomName = '';
+  state.room.notice = '';
+  state.room.ownerUid = '';
+  state.room.ownerName = '';
+  state.room.isOwner = false;
+  state.room.rev = 0;
+  state.room.members = [];
+  state.room.orders = [];
+  state.room.messages = [];
+  state.room.playback = null;
+  state.room.needsAutoplayUnlock = false;
+  state.room.guestLocallyPaused = false;
+  state.room.lastSeekKey = '';
+  state.room.lastSeekAtMs = 0;
+  updateRoomBadges();
 }
 
 function startRoomPolling() {
@@ -1798,25 +1970,20 @@ function startRoomPolling() {
   roomPollTimer = setInterval(async () => {
     if (!state.room.code) return;
     try {
-      const qs = new URLSearchParams({
+      const { status, data } = await apiRoomGet({
         code: state.room.code,
         uid: state.room.uid,
         name: state.room.name,
         since: String(state.room.rev || 0),
       });
-      const res = await fetch(`/api/room?${qs}`, { cache: 'no-store' });
-      if (res.status === 404) {
-        stopRoomPolling();
-        state.room.code = '';
-        state.room.rev = 0;
-        state.room.members = [];
-        state.room.messages = [];
-        updateRoomBadges();
-        toast('一起听房间已过期或已关闭');
-        if (state.route.name === 'room') renderRoomPage('');
+      if (status === 410 || data?.dissolved) {
+        handleRoomDissolved(data?.message || '房主已解散该房间');
         return;
       }
-      const data = await res.json().catch(() => null);
+      if (status === 404) {
+        handleRoomDissolved('一起听房间已过期或已关闭');
+        return;
+      }
       if (data?.code === 0 && !data.unchanged && data.room) {
         applyRemoteRoom(data.room, data.serverNow);
       }
@@ -1830,10 +1997,10 @@ function stopRoomPolling() {
 }
 
 function pushRoomPlayback(eventText = '') {
-  if (!state.room.code || roomApplyingRemote) return;
+  if (!isRoomOwner() || roomApplyingRemote) return;
   clearTimeout(roomSyncTimer);
   roomSyncTimer = setTimeout(async () => {
-    if (!state.room.code || roomApplyingRemote) return;
+    if (!isRoomOwner() || roomApplyingRemote) return;
     try {
       const data = await apiRoomPost({
         action: 'sync',
@@ -1841,66 +2008,130 @@ function pushRoomPlayback(eventText = '') {
         uid: state.room.uid,
         name: state.room.name,
         eventText,
-        playback: {
-          queue: state.queue,
-          currentIndex: state.currentIndex,
-          position: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
-          playing: Boolean(audio.src && !audio.paused && !audio.ended),
-        },
+        queue: state.queue,
+        currentIndex: state.currentIndex,
+        positionMs: Math.round((Number.isFinite(audio.currentTime) ? audio.currentTime : 0) * 1000),
+        playing: Boolean(audio.src && !audio.paused && !audio.ended),
+        playMode: state.mode,
       });
       if (data?.room) {
         state.room.rev = data.room.rev;
         state.room.members = data.room.members || [];
+        state.room.orders = data.room.orders || [];
         state.room.messages = data.room.messages || [];
         state.room.playback = data.room.playback;
+        if (data.brief) LT()?.saveMyRoomBrief(data.brief, true);
         updateRoomBadges();
-        if (state.route.name === 'room') refreshRoomUIOnly();
+        if (state.route.name === 'room' && state.route.param === state.room.code) refreshRoomUIOnly();
       }
     } catch {}
   }, 120);
 }
 
-function applyRemoteRoom(room, serverNow = Date.now(), { forcePlayback = false, skipPlayback = false } = {}) {
+async function forceSyncRoom() {
+  if (!state.room.code) return;
+  try {
+    const { status, data } = await apiRoomGet({
+      code: state.room.code,
+      uid: state.room.uid,
+      name: state.room.name,
+      since: '0',
+    });
+    if (status === 410 || data?.dissolved) {
+      handleRoomDissolved(data?.message || '房主已解散该房间');
+      return;
+    }
+    if (data?.code === 0 && data.room) {
+      state.room.guestLocallyPaused = false;
+      applyRemoteRoom(data.room, data.serverNow, { forceSync: true });
+      toast('已校准到房主最新进度', 1800);
+    }
+  } catch {
+    toast('同步失败，请稍后重试');
+  }
+}
+
+function applyRemoteRoom(room, serverNow = Date.now(), { forceSync = false, skipPlayback = false } = {}) {
   state.room.code = room.code;
+  state.room.roomName = room.name || `${room.ownerName || '听友'}的房间`;
+  state.room.notice = room.notice || '';
+  state.room.privacy = room.privacy ?? 1;
+  state.room.capacity = room.capacity || 20;
+  state.room.ownerUid = room.ownerUid || '';
+  state.room.ownerName = room.ownerName || '房主';
+  state.room.isOwner = room.ownerUid === state.room.uid;
   state.room.rev = room.rev || 0;
   state.room.members = Array.isArray(room.members) ? room.members : [];
+  state.room.orders = Array.isArray(room.orders) ? room.orders : [];
   state.room.messages = Array.isArray(room.messages) ? room.messages : [];
   state.room.playback = room.playback || null;
   updateRoomBadges();
 
-  const pb = room.playback;
-  const isRemoteActor = pb && (forcePlayback || pb.updatedBy !== state.room.uid);
+  const curSong = room.playback?.queue?.[room.playback?.currentIndex] || null;
+  LT()?.saveMyRoomBrief({
+    code: room.code,
+    name: state.room.roomName,
+    notice: state.room.notice,
+    privacy: state.room.privacy,
+    capacity: state.room.capacity,
+    ownerUid: state.room.ownerUid,
+    ownerName: state.room.ownerName,
+    memberCount: state.room.members.length,
+    currentSongName: curSong?.title || '',
+    currentArtistName: curSong?.artist || '',
+    currentCover: curSong?.artwork || '',
+    playing: Boolean(room.playback?.playing),
+    updatedAt: room.updatedAt || serverNow,
+  }, state.room.isOwner);
 
-  if (!skipPlayback && pb && isRemoteActor) {
+  const pb = room.playback;
+  const shouldFollow = !skipPlayback && pb && (!state.room.isOwner || forceSync);
+
+  if (shouldFollow) {
     roomApplyingRemote = true;
     try {
-      const prevSong = state.queue[state.currentIndex];
-      const prevKey = prevSong ? songKey(prevSong) : '';
       const nextQueue = Array.isArray(pb.queue) ? pb.queue : [];
       const nextIndex = typeof pb.currentIndex === 'number' ? pb.currentIndex : -1;
-      const nextSong = nextQueue[nextIndex] || null;
-      const nextKey = nextSong ? songKey(nextSong) : '';
-
-      const elapsed = pb.playing && pb.updatedAt ? Math.max(0, (serverNow - pb.updatedAt) / 1000) : 0;
-      const targetPos = Math.max(0, (Number(pb.position) || 0) + elapsed);
+      const prevSong = state.queue[state.currentIndex] || null;
+      const localSongKey = prevSong ? songKey(prevSong) : '';
+      const localPlaying = Boolean(audio.src && !audio.paused && !audio.ended);
+      const localPositionMs = Math.round((Number.isFinite(audio.currentTime) ? audio.currentTime : 0) * 1000);
 
       state.queue = nextQueue.map((s) => ({ ...s }));
       state.currentIndex = nextIndex;
       saveQueue();
       renderSheetQueue();
 
-      if (!nextSong) {
+      if (nextIndex < 0 || !nextQueue[nextIndex]) {
         audio.pause();
         audio.removeAttribute('src');
         updatePlayUI();
         updateNowPlaying(null);
-      } else if (nextKey !== prevKey || !audio.src) {
-        playCurrent({ fromRoom: true, resumeAt: targetPos, autoPlay: Boolean(pb.playing) });
       } else {
-        if (Number.isFinite(audio.duration) && Math.abs((audio.currentTime || 0) - targetPos) > 1.8) {
-          audio.currentTime = Math.min(targetPos, Math.max(0, audio.duration - 0.5));
-        }
-        if (pb.playing && audio.paused) {
+        const lt = LT();
+        const decision = lt.decideSync({
+          localSongKey,
+          localPlaying,
+          localPositionMs,
+          remote: pb,
+          nowMs: serverNow,
+          guestLocallyPaused: state.room.guestLocallyPaused,
+          force: forceSync,
+        });
+
+        const leadMs = lt.seekLatencyLeadMs(state.room.seekLatencyEwmaMs);
+        if (decision.action === 'SWITCH_SONG') {
+          const targetSec = Math.max(0, ((decision.targetPositionMs || 0) + (pb.playing ? leadMs : 0)) / 1000);
+          const startedAt = performance.now();
+          playCurrent({ fromRoom: true, resumeAt: targetSec, autoPlay: Boolean(pb.playing) }).then(() => {
+            const elapsed = performance.now() - startedAt;
+            state.room.seekLatencyEwmaMs = lt.updateSeekLatencyEwma(state.room.seekLatencyEwmaMs, elapsed);
+          });
+        } else if (decision.action === 'RESUME') {
+          const targetMs = (decision.targetPositionMs || 0) + leadMs;
+          if (Number.isFinite(audio.duration) && Math.abs(targetMs - localPositionMs) > 1200) {
+            audio.currentTime = Math.min(targetMs / 1000, Math.max(0, audio.duration - 0.5));
+          }
           audio.play().then(() => {
             state.room.needsAutoplayUnlock = false;
             updatePlayUI();
@@ -1909,9 +2140,27 @@ function applyRemoteRoom(room, serverNow = Date.now(), { forcePlayback = false, 
             updatePlayUI();
             if (state.route.name === 'room') refreshRoomUIOnly();
           });
-        } else if (!pb.playing && !audio.paused) {
+        } else if (decision.action === 'PAUSE') {
           audio.pause();
           updatePlayUI();
+        } else if (decision.action === 'SEEK') {
+          const targetMs = (decision.targetPositionMs || 0) + (pb.playing ? leadMs : 0);
+          const seekKey = lt.buildSeekKey(room.code, songKey(nextQueue[nextIndex]), pb.updatedAtMs || 0, targetMs);
+          const canSeek = lt.shouldApplyRemoteSeek({
+            targetMs,
+            playbackReady: Number.isFinite(audio.duration) && audio.duration > 0,
+            seekKey,
+            lastSeekKey: state.room.lastSeekKey,
+            nowMs: Date.now(),
+            lastSeekAtMs: state.room.lastSeekAtMs,
+          });
+          if (canSeek || forceSync) {
+            const t0 = performance.now();
+            audio.currentTime = Math.min(targetMs / 1000, Math.max(0, audio.duration - 0.5));
+            state.room.lastSeekKey = seekKey;
+            state.room.lastSeekAtMs = Date.now();
+            state.room.seekLatencyEwmaMs = lt.updateSeekLatencyEwma(state.room.seekLatencyEwmaMs, performance.now() - t0);
+          }
         }
       }
     } finally {
@@ -1919,24 +2168,33 @@ function applyRemoteRoom(room, serverNow = Date.now(), { forcePlayback = false, 
     }
   }
 
-  if (state.route.name === 'room') refreshRoomUIOnly();
+  if (state.route.name === 'room') {
+    if (state.route.param === state.room.code) refreshRoomUIOnly();
+    else renderRoomPage('');
+  }
 }
 
-async function createRoom() {
+async function createRoomWithOptions({ roomName, notice, privacy, capacity }) {
   try {
     toast('正在创建一起听房间...', 0);
     const data = await apiRoomPost({
       action: 'create',
       uid: state.room.uid,
       name: state.room.name,
+      roomName,
+      notice,
+      privacy,
+      capacity,
       queue: state.queue,
       currentIndex: state.currentIndex,
-      position: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+      positionMs: Math.round((Number.isFinite(audio.currentTime) ? audio.currentTime : 0) * 1000),
       playing: Boolean(audio.src && !audio.paused),
+      playMode: state.mode,
     });
+    closeLtModal();
     applyRemoteRoom(data.room, data.serverNow, { skipPlayback: true });
     startRoomPolling();
-    toast(`房间 ${data.room.code} 已创建，快邀请好友加入吧`);
+    toast(`房间「${data.room.name}」已创建（房号 ${data.room.code}）`);
     navigate(`#/room/${data.room.code}`);
   } catch (err) {
     toast(err.message || '创建房间失败');
@@ -1951,38 +2209,127 @@ async function joinRoomByCode(rawCode) {
   }
   try {
     toast(`正在加入房间 ${code}...`, 0);
+    if (!state.room.code) capturePreRoomSnapshot();
     const data = await apiRoomPost({
       action: 'join',
       code,
       uid: state.room.uid,
       name: state.room.name,
     });
-    applyRemoteRoom(data.room, data.serverNow, { forcePlayback: true });
+    closeLtModal();
+    const isOwnerRejoin = data.room.ownerUid === state.room.uid;
+    if (isOwnerRejoin) state.room.preRoomSnapshot = null;
+    applyRemoteRoom(data.room, data.serverNow, { forceSync: !isOwnerRejoin || !audio.src });
     startRoomPolling();
-    toast(`已加入一起听房间 ${data.room.code}`);
+    toast(isOwnerRejoin ? `已回到你的房间「${data.room.name}」` : `已加入「${data.room.name}」`);
     if (location.hash !== `#/room/${data.room.code}`) navigate(`#/room/${data.room.code}`);
     else renderRoomPage(data.room.code);
   } catch (err) {
+    if (err.dissolved) LT()?.markRoomDissolved(code);
+    state.room.preRoomSnapshot = null;
     toast(err.message || '加入房间失败');
     if (state.route.name === 'room') renderRoomPage('');
   }
 }
 
-async function leaveRoom() {
+async function leaveRoom({ restoreSnapshot = true, silentNav = false } = {}) {
   const code = state.room.code;
+  const wasGuest = !state.room.isOwner;
   stopRoomPolling();
-  state.room.code = '';
-  state.room.rev = 0;
-  state.room.members = [];
-  state.room.messages = [];
-  state.room.playback = null;
-  state.room.needsAutoplayUnlock = false;
-  updateRoomBadges();
+  resetActiveRoomState();
   if (code) {
     apiRoomPost({ action: 'leave', code, uid: state.room.uid, name: state.room.name }).catch(() => {});
   }
-  toast('已退出一起听房间');
+  if (wasGuest && restoreSnapshot) {
+    restorePreRoomSnapshot();
+    toast('已退出房间，并恢复入房前播放');
+  } else {
+    state.room.preRoomSnapshot = null;
+    if (!silentNav) toast('已退出一起听房间');
+  }
+  if (!silentNav) {
+    if (location.hash !== '#/room') navigate('#/room');
+    else renderRoomPage('');
+  }
+}
+
+async function dismissRoom() {
+  const code = state.room.code;
+  if (!code || !state.room.isOwner) return;
+  try {
+    await apiRoomPost({ action: 'dismiss', code, uid: state.room.uid, name: state.room.name });
+  } catch {}
+  stopRoomPolling();
+  LT()?.markRoomDissolved(code);
+  resetActiveRoomState();
+  state.room.preRoomSnapshot = null;
+  toast('已解散房间');
   navigate('#/room');
+}
+
+async function orderSongToRoom(song) {
+  if (!state.room.code || !song) return;
+  try {
+    const data = await apiRoomPost({
+      action: 'order_song',
+      code: state.room.code,
+      uid: state.room.uid,
+      name: state.room.name,
+      song,
+    });
+    if (data.duplicate) {
+      toast(`《${song.title}》已在点歌队列中`);
+    } else {
+      toast(`已向房主点播《${song.title}》`);
+    }
+    if (data.room) applyRemoteRoom(data.room, data.serverNow, { skipPlayback: true });
+  } catch (err) {
+    toast(err.message || '点歌失败');
+  }
+}
+
+async function approveOrderSong(orderId, playNow = false) {
+  if (!isRoomOwner()) return;
+  try {
+    const data = await apiRoomPost({
+      action: 'approve_order',
+      code: state.room.code,
+      uid: state.room.uid,
+      name: state.room.name,
+      orderId,
+      playNow,
+    });
+    if (data.room) {
+      state.queue = (data.room.playback?.queue || []).map((s) => ({ ...s }));
+      saveQueue();
+      renderSheetQueue();
+      applyRemoteRoom(data.room, data.serverNow, { skipPlayback: true });
+      if (data.playNow && typeof data.targetIndex === 'number' && data.targetIndex >= 0) {
+        state.currentIndex = data.targetIndex;
+        saveQueue();
+        playCurrent();
+      }
+      toast(`已将《${data.approvedSong?.title || '歌曲'}》加入房间歌单`);
+    }
+  } catch (err) {
+    toast(err.message || '操作失败');
+  }
+}
+
+async function rejectOrderSong(orderId) {
+  if (!state.room.code) return;
+  try {
+    const data = await apiRoomPost({
+      action: 'reject_order',
+      code: state.room.code,
+      uid: state.room.uid,
+      name: state.room.name,
+      orderId,
+    });
+    if (data.room) applyRemoteRoom(data.room, data.serverNow, { skipPlayback: true });
+  } catch (err) {
+    toast(err.message || '移除失败');
+  }
 }
 
 async function sendRoomChat(text) {
@@ -2002,63 +2349,416 @@ async function sendRoomChat(text) {
   }
 }
 
+/* ---------- Sonify Modal Sheets ---------- */
+function closeLtModal() {
+  if (!els.ltModalRoot) return;
+  els.ltModalRoot.hidden = true;
+  els.ltModalRoot.innerHTML = '';
+}
+
+function openLtModal(innerHtml, { wide = false } = {}) {
+  if (!els.ltModalRoot) return null;
+  els.ltModalRoot.innerHTML = `<div class="lt-sheet ${wide ? 'is-wide' : ''}" role="dialog" aria-modal="true">${innerHtml}</div>`;
+  els.ltModalRoot.hidden = false;
+  els.ltModalRoot.onclick = (e) => {
+    if (e.target === els.ltModalRoot) closeLtModal();
+  };
+  els.ltModalRoot.querySelector('.lt-sheet-close')?.addEventListener('click', closeLtModal);
+  return els.ltModalRoot.querySelector('.lt-sheet');
+}
+
+function openCreateRoomSheet() {
+  const sheet = openLtModal(
+    `<div class="lt-sheet-head"><h3>创建一起听房间</h3><button type="button" class="lt-sheet-close" aria-label="关闭">✕</button></div>` +
+    `<form class="lt-sheet-body" id="ltCreateForm">` +
+      `<div class="lt-field"><label>房间名称</label><input type="text" id="ltCreateName" maxlength="36" value="${esc(state.room.name)}的一起听" placeholder="给房间起个名字" required /></div>` +
+      `<div class="lt-field"><label>房间公告（选填）</label><input type="text" id="ltCreateNotice" maxlength="80" placeholder="例如：深夜黑胶循环，欢迎点歌" /></div>` +
+      `<div class="lt-field"><label>可见性</label>` +
+        `<div class="lt-choice-row" id="ltPrivacyGroup">` +
+          `<button type="button" class="lt-choice-btn is-active" data-val="1">公开（展示在广场）</button>` +
+          `<button type="button" class="lt-choice-btn" data-val="2">私密（仅房号/链接进入）</button>` +
+        `</div>` +
+      `</div>` +
+      `<div class="lt-field"><label>人数上限</label>` +
+        `<div class="lt-choice-row" id="ltCapGroup">` +
+          `<button type="button" class="lt-choice-btn" data-val="5">5 人</button>` +
+          `<button type="button" class="lt-choice-btn is-active" data-val="20">20 人</button>` +
+          `<button type="button" class="lt-choice-btn" data-val="50">50 人</button>` +
+        `</div>` +
+      `</div>` +
+      `<div class="lt-sheet-actions-row">` +
+        `<button type="button" class="btn-paper" id="ltCreateCancel">取消</button>` +
+        `<button type="submit" class="btn-ink">立即创建</button>` +
+      `</div>` +
+    `</form>`
+  );
+  if (!sheet) return;
+  let privacy = 1;
+  let capacity = 20;
+  sheet.querySelectorAll('#ltPrivacyGroup .lt-choice-btn').forEach((b) => {
+    b.addEventListener('click', () => {
+      privacy = Number(b.dataset.val);
+      sheet.querySelectorAll('#ltPrivacyGroup .lt-choice-btn').forEach((x) => x.classList.toggle('is-active', x === b));
+    });
+  });
+  sheet.querySelectorAll('#ltCapGroup .lt-choice-btn').forEach((b) => {
+    b.addEventListener('click', () => {
+      capacity = Number(b.dataset.val);
+      sheet.querySelectorAll('#ltCapGroup .lt-choice-btn').forEach((x) => x.classList.toggle('is-active', x === b));
+    });
+  });
+  sheet.querySelector('#ltCreateCancel')?.addEventListener('click', closeLtModal);
+  sheet.querySelector('#ltCreateForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    createRoomWithOptions({
+      roomName: sheet.querySelector('#ltCreateName')?.value || '',
+      notice: sheet.querySelector('#ltCreateNotice')?.value || '',
+      privacy,
+      capacity,
+    });
+  });
+}
+
+function openJoinRoomSheet() {
+  const sheet = openLtModal(
+    `<div class="lt-sheet-head"><h3>输入房号加入</h3><button type="button" class="lt-sheet-close" aria-label="关闭">✕</button></div>` +
+    `<form class="lt-sheet-body" id="ltJoinForm">` +
+      `<div class="lt-field"><label>6 位房间号</label>` +
+        `<div style="display:flex;gap:8px">` +
+          `<input type="text" id="ltJoinCode" maxlength="8" placeholder="例如 A7K9M2" style="flex:1;font-family:var(--font-mono);letter-spacing:0.16em;text-transform:uppercase" autocomplete="off" required />` +
+          `<button type="button" class="btn-paper" id="ltPasteCode">粘贴</button>` +
+        `</div>` +
+      `</div>` +
+      `<div class="lt-sheet-actions-row">` +
+        `<button type="button" class="btn-paper" id="ltJoinCancel">取消</button>` +
+        `<button type="submit" class="btn-ink">预览并加入</button>` +
+      `</div>` +
+    `</form>`
+  );
+  if (!sheet) return;
+  const input = sheet.querySelector('#ltJoinCode');
+  input?.focus();
+  sheet.querySelector('#ltJoinCancel')?.addEventListener('click', closeLtModal);
+  sheet.querySelector('#ltPasteCode')?.addEventListener('click', async () => {
+    try {
+      const txt = await navigator.clipboard.readText();
+      const m = txt.match(/room\/([A-Za-z0-9]{4,8})/i) || txt.match(/([A-Za-z0-9]{6})/);
+      if (m && input) input.value = m[1].toUpperCase();
+    } catch {
+      toast('无法读取剪贴板，请手动输入');
+    }
+  });
+  sheet.querySelector('#ltJoinForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const code = (input?.value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+    if (code.length < 4) { toast('请输入有效的房间号'); return; }
+    openRoomPreviewSheet(code);
+  });
+}
+
+async function openRoomPreviewSheet(code) {
+  const sheet = openLtModal(
+    `<div class="lt-sheet-head"><h3>房间预览 · ${esc(code)}</h3><button type="button" class="lt-sheet-close" aria-label="关闭">✕</button></div>` +
+    `<div class="lt-sheet-body" id="ltPreviewBody"><p style="color:var(--ink-secondary);margin:8px 0">正在校验房间状态...</p></div>`
+  );
+  if (!sheet) return;
+  const body = sheet.querySelector('#ltPreviewBody');
+  try {
+    const { ok, data } = await apiRoomGet({ action: 'preview', code });
+    if (!ok || !data || data.dissolved || !data.alive) {
+      LT()?.markRoomDissolved(code);
+      body.innerHTML =
+        `<p style="margin:4px 0;color:var(--ink-secondary)">该房间不存在或已被房主解散。</p>` +
+        `<div class="lt-sheet-actions-row"><button type="button" class="btn-paper" id="ltPreviewClose">知道了</button></div>`;
+      body.querySelector('#ltPreviewClose')?.addEventListener('click', () => {
+        closeLtModal();
+        if (state.route.name === 'room' && !state.route.param) renderRoomPage('');
+      });
+      return;
+    }
+    const b = data.brief;
+    const members = Array.isArray(data.members) ? data.members : [];
+    const cover = b.currentCover ? hdCoverUrl(b.currentCover, 300) : PLACEHOLDER_COVER;
+    body.innerHTML =
+      `<div class="lt-room-card-top">` +
+        `<img class="lt-room-cover" src="${esc(cover)}" alt="" />` +
+        `<div class="lt-room-info">` +
+          `<h3>${esc(b.name)}</h3>` +
+          `<p>房主：${esc(b.ownerName)} · 房号 ${esc(b.code)} · ${b.memberCount}/${b.capacity} 人</p>` +
+          `<p>${esc(b.currentSongName ? `正在播放：${b.currentSongName} — ${b.currentArtistName}` : '暂无正在播放的歌曲')}</p>` +
+        `</div>` +
+      `</div>` +
+      (b.notice ? `<p style="margin:0;font-size:0.86rem;color:var(--ink-secondary);padding:10px 12px;border-radius:10px;background:var(--canvas)">公告：${esc(b.notice)}</p>` : '') +
+      `<div class="room-members">${members.map((m) =>
+        `<div class="member-chip"><span class="member-avatar" style="background:${esc(m.color || '#E04F16')}">${esc((m.name || '听')[0].toUpperCase())}</span><span>${esc(m.name)}</span>${m.uid === b.ownerUid ? '<span class="member-me">房主</span>' : ''}</div>`
+      ).join('') || '<span style="font-size:0.82rem;color:var(--ink-tertiary)">当前房间暂时无人在线</span>'}</div>` +
+      `<div class="lt-sheet-actions-row">` +
+        `<button type="button" class="btn-paper" id="ltPreviewCancel">取消</button>` +
+        `<button type="button" class="btn-ink" id="ltPreviewJoin">${state.room.code === b.code ? '回到房间' : '加入一起听'}</button>` +
+      `</div>`;
+    body.querySelector('#ltPreviewCancel')?.addEventListener('click', closeLtModal);
+    body.querySelector('#ltPreviewJoin')?.addEventListener('click', () => {
+      if (state.room.code === b.code) {
+        closeLtModal();
+        navigate(`#/room/${b.code}`);
+      } else {
+        joinRoomByCode(b.code);
+      }
+    });
+  } catch {
+    body.innerHTML = `<p style="color:var(--ink-secondary)">获取房间信息失败，请稍后重试。</p>`;
+  }
+}
+
+function openRoomSongPickerSheet() {
+  if (!state.room.code) return;
+  const owner = isRoomOwner();
+  const sheet = openLtModal(
+    `<div class="lt-sheet-head"><h3>${owner ? '房主选歌加入歌单' : '向房主点歌'}</h3><button type="button" class="lt-sheet-close" aria-label="关闭">✕</button></div>` +
+    `<div class="lt-sheet-body">` +
+      `<form id="ltPickerForm" style="display:flex;gap:8px;flex-wrap:wrap">` +
+        `<select id="ltPickerSource" style="height:40px;padding:0 12px;border-radius:var(--r-card-in);background:var(--canvas);border:1px solid var(--hairline);color:var(--ink)">` +
+          `<option value="wy">网易云</option><option value="tx">QQ音乐</option><option value="kw">酷我</option><option value="kg">酷狗</option>` +
+        `</select>` +
+        `<input type="text" id="ltPickerQuery" placeholder="搜索歌名或歌手..." style="flex:1;min-width:160px;height:40px;padding:0 14px;border-radius:var(--r-card-in);background:var(--canvas);border:1px solid var(--hairline);color:var(--ink)" autocomplete="off" />` +
+        `<button type="submit" class="btn-ink" style="height:40px;padding:0 18px">搜索</button>` +
+      `</form>` +
+      `<div class="lt-picker-list" id="ltPickerResults"><p style="color:var(--ink-tertiary);font-size:0.86rem;text-align:center;padding:24px 0">输入关键词搜索全网曲库</p></div>` +
+    `</div>`,
+    { wide: true }
+  );
+  if (!sheet) return;
+  const srcEl = sheet.querySelector('#ltPickerSource');
+  const qEl = sheet.querySelector('#ltPickerQuery');
+  const resEl = sheet.querySelector('#ltPickerResults');
+  if (srcEl) srcEl.value = state.source || 'wy';
+  qEl?.focus();
+
+  sheet.querySelector('#ltPickerForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const q = (qEl?.value || '').trim();
+    if (!q) return;
+    resEl.innerHTML = `<p style="color:var(--ink-tertiary);font-size:0.86rem;text-align:center;padding:24px 0">搜索中...</p>`;
+    try {
+      const data = await apiSearch(q, srcEl?.value || 'wy', 20);
+      const songs = Array.isArray(data?.songs) ? data.songs : (Array.isArray(data) ? data : []);
+      if (!songs.length) {
+        resEl.innerHTML = `<p style="color:var(--ink-tertiary);font-size:0.86rem;text-align:center;padding:24px 0">未找到相关歌曲，试试切换音源</p>`;
+        return;
+      }
+      resEl.innerHTML = '';
+      songs.forEach((song) => {
+        const row = document.createElement('div');
+        row.className = 'lt-picker-row';
+        const cov = song.artwork ? hdCoverUrl(song.artwork, 160) : PLACEHOLDER_COVER;
+        row.innerHTML =
+          `<img class="lt-order-cover" src="${esc(cov)}" alt="" />` +
+          `<div class="lt-order-meta"><strong>${esc(song.title)}</strong><span>${esc(song.artist)} · ${esc(song.sourceLabel || song.source)}</span></div>` +
+          (owner
+            ? `<div class="lt-order-actions"><button type="button" class="btn-paper" data-act="add" style="height:32px;padding:0 12px;font-size:0.78rem">加入</button><button type="button" class="btn-ink" data-act="play" style="height:32px;padding:0 12px;font-size:0.78rem">播放</button></div>`
+            : `<button type="button" class="btn-ink" data-act="order" style="height:32px;padding:0 14px;font-size:0.78rem">点歌</button>`);
+        row.querySelector('[data-act="add"]')?.addEventListener('click', () => addToQueue(song, false));
+        row.querySelector('[data-act="play"]')?.addEventListener('click', () => {
+          addToQueue(song, true);
+          closeLtModal();
+        });
+        row.querySelector('[data-act="order"]')?.addEventListener('click', (ev) => {
+          orderSongToRoom(song);
+          ev.currentTarget.textContent = '已点播';
+          ev.currentTarget.disabled = true;
+        });
+        resEl.appendChild(row);
+      });
+    } catch (err) {
+      resEl.innerHTML = `<p style="color:#c5221f;font-size:0.86rem;text-align:center;padding:24px 0">${esc(err.message || '搜索失败')}</p>`;
+    }
+  });
+}
+
+function openGuestPlayConfirmSheet(song, onConfirmLeaveAndPlay) {
+  const title = song?.title || '这首歌';
+  const sheet = openLtModal(
+    `<div class="lt-sheet-head"><h3>当前正在一起听</h3><button type="button" class="lt-sheet-close" aria-label="关闭">✕</button></div>` +
+    `<div class="lt-sheet-body">` +
+      `<p style="margin:0;font-size:0.94rem;color:var(--ink)">播放《${esc(title)}》将会离开当前一起听房间「${esc(state.room.roomName || state.room.code)}」。</p>` +
+      (song ? `<p style="margin:0;font-size:0.84rem;color:var(--ink-secondary)">不想退出？也可以直接把这首歌点播给房主。</p>` : '') +
+      `<div class="lt-sheet-actions">` +
+        `<button type="button" class="btn-ink" id="ltGuestLeavePlay">离开房间并播放</button>` +
+        (song ? `<button type="button" class="btn-paper" id="ltGuestOrderSong">向房主点播这首歌</button>` : '') +
+        `<button type="button" class="btn-paper" id="ltGuestStay" style="border-color:transparent;background:transparent">继续留在房间</button>` +
+      `</div>` +
+    `</div>`
+  );
+  if (!sheet) return;
+  sheet.querySelector('#ltGuestLeavePlay')?.addEventListener('click', () => {
+    closeLtModal();
+    onConfirmLeaveAndPlay();
+  });
+  sheet.querySelector('#ltGuestOrderSong')?.addEventListener('click', () => {
+    closeLtModal();
+    orderSongToRoom(song);
+  });
+  sheet.querySelector('#ltGuestStay')?.addEventListener('click', closeLtModal);
+}
+
+/** Sonify HoldToDismissRoomButton: 长按 1.1s 填满确认解散，轻触抖动提示 */
+function bindHoldToDismiss(btn, onConfirmed) {
+  if (!btn) return;
+  const fill = btn.querySelector('.lt-hold-fill');
+  const label = btn.querySelector('.lt-hold-label');
+  const HOLD_MS = 1100;
+  let rafId = 0;
+  let startAt = 0;
+  let holding = false;
+  let hintTimer = null;
+
+  const stop = (confirmed = false) => {
+    if (!holding) return;
+    holding = false;
+    cancelAnimationFrame(rafId);
+    btn.classList.remove('is-holding');
+    if (fill) fill.style.setProperty('--hold', '0%');
+    if (!confirmed) {
+      btn.classList.remove('is-shake');
+      void btn.offsetWidth;
+      btn.classList.add('is-shake');
+      if (label) label.textContent = '长按解散';
+      clearTimeout(hintTimer);
+      hintTimer = setTimeout(() => {
+        if (label && !holding) label.textContent = '解散房间';
+      }, 1500);
+    }
+  };
+
+  const step = () => {
+    if (!holding) return;
+    const p = Math.min(1, (performance.now() - startAt) / HOLD_MS);
+    if (fill) fill.style.setProperty('--hold', `${(p * 100).toFixed(1)}%`);
+    if (p >= 1) {
+      haptic(20);
+      stop(true);
+      onConfirmed();
+      return;
+    }
+    rafId = requestAnimationFrame(step);
+  };
+
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    holding = true;
+    startAt = performance.now();
+    btn.classList.add('is-holding');
+    if (label) label.textContent = '按住确认解散...';
+    rafId = requestAnimationFrame(step);
+  });
+  btn.addEventListener('pointerup', () => stop(false));
+  btn.addEventListener('pointerleave', () => stop(false));
+  btn.addEventListener('pointercancel', () => stop(false));
+}
+
+/* ---------- Active Room Hub UI ---------- */
 function refreshRoomUIOnly() {
   const root = $('#roomActiveRoot');
   if (!root || !state.room.code) {
-    if (state.route.name === 'room') renderRoomPage(state.room.code);
+    if (state.route.name === 'room') renderRoomPage(state.route.param || '');
     return;
-  }
-  const membersBox = $('#roomMembersList', root);
-  const memberCountEl = $('#roomMemberCount', root);
-  if (memberCountEl) memberCountEl.textContent = `${state.room.members.length} ONLINE`;
-  if (membersBox) {
-    membersBox.innerHTML = state.room.members.map((m) => {
-      const initial = (m.name || '听')[0].toUpperCase();
-      const isMe = m.uid === state.room.uid;
-      return `<div class="member-chip">` +
-        `<span class="member-avatar" style="background:${esc(m.color || '#F25A1C')}">${esc(initial)}</span>` +
-        `<span>${esc(m.name)}</span>` +
-        (isMe ? `<span class="member-me">YOU</span>` : '') +
-      `</div>`;
-    }).join('');
   }
 
   const unlockBanner = $('#roomUnlockBanner', root);
   if (unlockBanner) unlockBanner.hidden = !state.room.needsAutoplayUnlock;
 
+  const orderBadge = $('#ltOrderTabBadge', root);
+  if (orderBadge) {
+    const n = state.room.orders.length;
+    orderBadge.textContent = String(n);
+    orderBadge.hidden = n === 0;
+  }
+
   const nowBox = $('#roomNowBox', root);
   const curSong = state.queue[state.currentIndex] || null;
   if (nowBox) {
     const cover = curSong ? hdCoverUrl(curSong.artwork, 400) : PLACEHOLDER_COVER;
+    const owner = isRoomOwner();
     nowBox.innerHTML =
       `<div class="sleeve-unit room-now-sleeve tint-0" id="roomNowSleeve">` +
         `<div class="sleeve-cover"><img src="${esc(cover)}" alt="" /></div>` +
         `<div class="vinyl-disc" aria-hidden="true"><span class="vinyl-label"></span></div>` +
       `</div>` +
       `<div class="room-now-meta">` +
-        `<p class="eyebrow">SHARED TURNTABLE · 全员协作</p>` +
+        `<p class="eyebrow">${owner ? 'HOST TURNTABLE · 房主控场' : 'GUEST FOLLOW · 跟听同步'}${state.room.guestLocallyPaused ? ' · 本地已暂停' : ''}</p>` +
         `<h3>${esc(curSong ? curSong.title : '房间暂无正在播放的歌曲')}</h3>` +
-        `<p>${esc(curSong ? curSong.artist : '点击右上角“去点歌”或从首页/榜单选歌即可全员同步播放')}</p>` +
+        `<p>${esc(curSong ? curSong.artist : (owner ? '点击“房内选歌”或从首页/榜单选歌即可开启全房同步' : '等待房主放歌，你也可以点击“向房主点歌”'))}</p>` +
         `<div class="room-now-controls">` +
-          `<button type="button" class="btn-ink" id="btnRoomPlayToggle" ${curSong ? '' : 'disabled'}>${state.playing ? '暂停播放' : '播放 / 同步'}</button>` +
-          `<button type="button" class="btn-paper" id="btnRoomNext" ${state.queue.length ? '' : 'disabled'}>下一首</button>` +
-          `<button type="button" class="btn-paper" id="btnRoomOpenDetail" ${curSong ? '' : 'disabled'}>打开黑胶播放页</button>` +
+          `<button type="button" class="btn-ink" id="btnRoomPlayToggle" ${curSong ? '' : 'disabled'}>${state.playing ? (owner ? '暂停播放' : '本地暂停') : (owner ? '播放 / 同步' : '恢复跟听')}</button>` +
+          (owner ? `<button type="button" class="btn-paper" id="btnRoomNext" ${state.queue.length ? '' : 'disabled'}>下一首</button>` : `<button type="button" class="btn-paper" id="btnRoomForceSync">立即同步</button>`) +
+          `<button type="button" class="btn-paper" id="btnRoomOpenDetail" ${curSong ? '' : 'disabled'}>黑胶播放页</button>` +
         `</div>` +
       `</div>`;
     if (curSong?.artwork) tintElementFromCover(nowBox.querySelector('#roomNowSleeve'), curSong.artwork);
     nowBox.querySelector('#btnRoomPlayToggle')?.addEventListener('click', togglePlay);
     nowBox.querySelector('#btnRoomNext')?.addEventListener('click', playNext);
+    nowBox.querySelector('#btnRoomForceSync')?.addEventListener('click', forceSyncRoom);
     nowBox.querySelector('#btnRoomOpenDetail')?.addEventListener('click', () => openNowPlayingSheet());
   }
 
-  const queueBox = $('#roomQueueMount', root);
-  if (queueBox) {
-    queueBox.innerHTML = '';
-    queueBox.appendChild(renderTrackTable(state.queue, {
-      mode: 'queue',
-      emptyTitle: '房间共享队列为空',
-      emptyDesc: '去首页、排行榜或顶部搜索栏点歌，全员会自动同步收听',
-    }));
+  // Hub tab content (queue / orders / members)
+  const hubMount = $('#ltHubTabMount', root);
+  if (hubMount) {
+    hubMount.innerHTML = '';
+    if (state.room.hubTab === 'queue') {
+      hubMount.appendChild(renderTrackTable(state.queue, {
+        mode: 'queue',
+        emptyTitle: '房间歌单为空',
+        emptyDesc: isRoomOwner() ? '点击“房内选歌”把喜欢的歌加入房间歌单' : '点击“向房主点歌”推荐你想听的歌',
+      }));
+    } else if (state.room.hubTab === 'orders') {
+      if (!state.room.orders.length) {
+        hubMount.innerHTML =
+          `<div class="lt-empty"><p style="margin:0">点歌队列暂无待处理歌曲</p>` +
+          `<button type="button" class="btn-paper" id="ltEmptyPickBtn">${isRoomOwner() ? '房内选歌' : '向房主点歌'}</button></div>`;
+        hubMount.querySelector('#ltEmptyPickBtn')?.addEventListener('click', openRoomSongPickerSheet);
+      } else {
+        const list = document.createElement('div');
+        list.className = 'lt-order-list';
+        state.room.orders.forEach((o) => {
+          const row = document.createElement('div');
+          row.className = 'lt-order-row';
+          const cov = o.song?.artwork ? hdCoverUrl(o.song.artwork, 160) : PLACEHOLDER_COVER;
+          row.innerHTML =
+            `<img class="lt-order-cover" src="${esc(cov)}" alt="" />` +
+            `<div class="lt-order-meta"><strong>${esc(o.song?.title || '未知歌曲')}</strong><span>${esc(o.song?.artist || '')} · 由 ${esc(o.orderName)} 点播</span></div>` +
+            `<div class="lt-order-actions">` +
+              (isRoomOwner()
+                ? `<button type="button" class="btn-ink" data-act="approve" style="height:32px;padding:0 12px;font-size:0.78rem">同意加入</button>` +
+                  `<button type="button" class="btn-paper" data-act="approve-play" style="height:32px;padding:0 12px;font-size:0.78rem">立即播放</button>` +
+                  `<button type="button" class="btn-paper" data-act="reject" style="height:32px;padding:0 10px;font-size:0.78rem">移除</button>`
+                : (o.orderUid === state.room.uid
+                    ? `<button type="button" class="btn-paper" data-act="reject" style="height:32px;padding:0 12px;font-size:0.78rem">撤销</button>`
+                    : `<span class="lt-role-pill">等待房主审核</span>`)) +
+            `</div>`;
+          row.querySelector('[data-act="approve"]')?.addEventListener('click', () => approveOrderSong(o.id, false));
+          row.querySelector('[data-act="approve-play"]')?.addEventListener('click', () => approveOrderSong(o.id, true));
+          row.querySelector('[data-act="reject"]')?.addEventListener('click', () => rejectOrderSong(o.id));
+          list.appendChild(row);
+        });
+        hubMount.appendChild(list);
+      }
+    } else if (state.room.hubTab === 'members') {
+      const wrap = document.createElement('div');
+      wrap.className = 'room-members';
+      wrap.innerHTML = state.room.members.map((m) => {
+        const initial = (m.name || '听')[0].toUpperCase();
+        const isMe = m.uid === state.room.uid;
+        const isHost = m.uid === state.room.ownerUid;
+        return `<div class="member-chip">` +
+          `<span class="member-avatar" style="background:${esc(m.color || '#E04F16')}">${esc(initial)}</span>` +
+          `<span>${esc(m.name)}</span>` +
+          (isHost ? `<span class="lt-role-pill is-owner" style="padding:1px 7px;font-size:0.62rem">房主</span>` : '') +
+          (isMe ? `<span class="member-me">YOU</span>` : '') +
+        `</div>`;
+      }).join('');
+      hubMount.appendChild(wrap);
+    }
   }
 
   const msgBox = $('#roomMessages', root);
@@ -2069,7 +2769,7 @@ function refreshRoomUIOnly() {
       msgBox.innerHTML = '<div class="msg-sys">房间已就绪，发条消息打个招呼吧</div>';
     } else {
       state.room.messages.forEach((m) => {
-        if (m.type === 'system') {
+        if (m.type === 'sys' || m.type === 'system') {
           const div = document.createElement('div');
           div.className = 'msg-sys';
           div.textContent = m.text;
@@ -2079,7 +2779,7 @@ function refreshRoomUIOnly() {
           const wrap = document.createElement('div');
           wrap.className = 'msg-chat' + (isMe ? ' is-me' : '');
           wrap.innerHTML =
-            `<div class="msg-author"><span class="msg-dot" style="background:${esc(m.color || '#F25A1C')}"></span><span>${esc(m.name)}</span></div>` +
+            `<div class="msg-author"><span class="msg-dot" style="background:${esc(m.color || '#E04F16')}"></span><span>${esc(m.name)}</span></div>` +
             `<div class="msg-bubble">${esc(m.text)}</div>`;
           msgBox.appendChild(wrap);
         }
@@ -2087,6 +2787,84 @@ function refreshRoomUIOnly() {
     }
     if (nearBottom) msgBox.scrollTop = msgBox.scrollHeight;
   }
+}
+
+/* ---------- Square & My Rooms List ---------- */
+function renderRoomSquareList() {
+  const mount = $('#ltRoomsMount');
+  if (!mount) return;
+  const tab = state.room.pageTab;
+  const q = (state.room.squareFilter || '').trim().toLowerCase();
+
+  let list = [];
+  if (tab === 'square') {
+    if (state.room.squareLoading && !state.room.squareRooms.length) {
+      mount.innerHTML = `<div class="lt-empty"><p style="margin:0">正在加载一起听广场...</p></div>`;
+      return;
+    }
+    list = state.room.squareRooms;
+  } else {
+    const my = LT()?.loadMyRooms() || [];
+    list = my;
+  }
+
+  if (q) {
+    list = list.filter((r) =>
+      (r.name || '').toLowerCase().includes(q) ||
+      (r.ownerName || '').toLowerCase().includes(q) ||
+      (r.currentSongName || '').toLowerCase().includes(q) ||
+      (r.currentArtistName || '').toLowerCase().includes(q) ||
+      (r.code || '').toLowerCase().includes(q)
+    );
+  }
+
+  if (!list.length) {
+    mount.innerHTML =
+      `<div class="lt-empty">` +
+        `<p style="margin:0">${tab === 'square' ? '广场暂时还没有公开房间，来创建第一个吧' : '还没有创建或加入过的房间'}</p>` +
+        `<div style="display:flex;gap:10px">` +
+          `<button type="button" class="btn-ink" id="ltEmptyCreate">创建房间</button>` +
+          `<button type="button" class="btn-paper" id="ltEmptyJoin">输入房号加入</button>` +
+        `</div>` +
+      `</div>`;
+    mount.querySelector('#ltEmptyCreate')?.addEventListener('click', openCreateRoomSheet);
+    mount.querySelector('#ltEmptyJoin')?.addEventListener('click', openJoinRoomSheet);
+    return;
+  }
+
+  const grid = document.createElement('div');
+  grid.className = 'lt-room-list';
+  list.forEach((r) => {
+    const isCurrent = state.room.code === r.code;
+    const isHost = r.ownerUid === state.room.uid || r.isOwner;
+    const cover = r.currentCover ? hdCoverUrl(r.currentCover, 300) : PLACEHOLDER_COVER;
+    const card = document.createElement('article');
+    card.className = 'lt-room-card' + (isCurrent ? ' is-current' : '');
+    card.innerHTML =
+      `<div class="lt-room-card-top">` +
+        `<img class="lt-room-cover" src="${esc(cover)}" alt="" loading="lazy" />` +
+        `<div class="lt-room-info">` +
+          `<h3>${esc(r.name || `房间 ${r.code}`)}</h3>` +
+          `<p>${esc(r.currentSongName ? `${r.currentSongName} · ${r.currentArtistName}` : '等待房主点歌')}</p>` +
+        `</div>` +
+        `<span class="lt-wave ${r.playing ? 'is-playing' : ''}" aria-hidden="true"><i></i><i></i><i></i></span>` +
+      `</div>` +
+      `<div class="lt-room-card-foot">` +
+        `<span>房主 ${esc(r.ownerName || '听友')} · ${esc(r.code)}</span>` +
+        `<span style="display:inline-flex;align-items:center;gap:6px">` +
+          (isCurrent ? `<span class="lt-role-pill is-owner">当前房间</span>` : (isHost ? `<span class="lt-role-pill">我创建的</span>` : '')) +
+          `<span>${r.memberCount ?? 0} 人在线</span>` +
+        `</span>` +
+      `</div>`;
+    card.querySelector('img').onerror = function () { this.src = PLACEHOLDER_COVER; };
+    card.addEventListener('click', () => {
+      if (isCurrent) navigate(`#/room/${r.code}`);
+      else openRoomPreviewSheet(r.code);
+    });
+    grid.appendChild(card);
+  });
+  mount.innerHTML = '';
+  mount.appendChild(grid);
 }
 
 function renderRoomPage(codeParam) {
@@ -2098,59 +2876,100 @@ function renderRoomPage(codeParam) {
     return;
   }
 
-  if (!state.room.code) {
+  // View A: Listen Together Square & My Rooms (Sonify ListenTogetherPage)
+  if (!targetCode) {
+    const curSong = state.queue[state.currentIndex] || null;
+    const bannerCover = curSong?.artwork ? hdCoverUrl(curSong.artwork, 200) : PLACEHOLDER_COVER;
     v.innerHTML =
-      `<div class="page-header"><div><p class="eyebrow">LISTEN TOGETHER · COLLABORATIVE</p><h1 class="page-title">一起听</h1><p class="page-sub">创建或加入 6 位房间号，与好友实时同步进度、共享队列、边听边聊</p></div></div>` +
+      `<div class="lt-topbar">` +
+        `<div>` +
+          `<p class="eyebrow">LISTEN TOGETHER · SONIFY SYNC</p>` +
+          `<h1 class="page-title" style="margin:2px 0 0">一起听</h1>` +
+        `</div>` +
+        `<div class="lt-toolbar">` +
+          `<button type="button" class="btn-ink" id="ltBtnCreate">创建房间</button>` +
+          `<button type="button" class="btn-paper" id="ltBtnJoin">输入房号</button>` +
+          `<button type="button" class="btn-paper" id="ltBtnRefresh">刷新</button>` +
+        `</div>` +
+      `</div>` +
+      (state.room.code
+        ? `<div class="lt-active-banner" id="ltActiveBanner">` +
+            `<div class="lt-active-left">` +
+              `<img class="lt-active-cover" src="${esc(bannerCover)}" alt="" />` +
+              `<div class="lt-active-meta">` +
+                `<h3><span class="room-live-dot" style="display:inline-block;margin-right:6px"></span>${esc(state.room.roomName || state.room.code)}</h3>` +
+                `<p>${state.room.isOwner ? '房主' : '听众'} · ${state.room.members.length} 人在线 · ${esc(curSong ? `${curSong.title} — ${curSong.artist}` : '暂无正在播放的歌曲')}</p>` +
+              `</div>` +
+            `</div>` +
+            `<div style="display:flex;align-items:center;gap:10px">` +
+              `<span class="lt-wave ${state.playing ? 'is-playing' : ''}" aria-hidden="true"><i></i><i></i><i></i></span>` +
+              `<span class="btn-ink" style="height:34px;padding:0 14px;display:inline-flex;align-items:center;font-size:0.82rem">进入控制中心 →</span>` +
+            `</div>` +
+          `</div>`
+        : '') +
       `<div class="room-nick-bar">` +
         `<span class="room-nick-label">我的昵称</span>` +
         `<input type="text" class="room-input" id="roomNickInput" maxlength="24" value="${esc(state.room.name)}" placeholder="输入你的昵称" />` +
+        `<div class="lt-seg" role="tablist" style="margin-left:auto">` +
+          `<button type="button" class="lt-seg-btn ${state.room.pageTab === 'square' ? 'is-active' : ''}" data-tab="square">一起听广场</button>` +
+          `<button type="button" class="lt-seg-btn ${state.room.pageTab === 'mine' ? 'is-active' : ''}" data-tab="mine">我的房间</button>` +
+        `</div>` +
       `</div>` +
-      `<div class="room-lobby">` +
-        `<section class="room-lobby-col">` +
-          `<p class="eyebrow">HOST A SESSION</p>` +
-          `<h2>创建房间</h2>` +
-          `<p>一键生成 6 位房间号与邀请链接。如果你当前正在听歌，会自动把当前唱片与队列带入房间，全员可共同切歌与点歌。</p>` +
-          `<div><button type="button" class="btn-ink" id="btnCreateRoom">创建一起听房间</button></div>` +
-        `</section>` +
-        `<section class="room-lobby-col">` +
-          `<p class="eyebrow">JOIN WITH CODE</p>` +
-          `<h2>加入房间</h2>` +
-          `<p>输入好友分享的 6 位房间号，或直接打开好友发来的房间邀请链接即可加入共听。</p>` +
-          `<form class="room-join-form" id="roomJoinForm">` +
-            `<input type="text" class="room-input is-code" id="roomCodeInput" maxlength="6" placeholder="A7K9M2" autocomplete="off" />` +
-            `<button type="submit" class="btn-paper">加入房间</button>` +
-          `</form>` +
-        `</section>` +
-      `</div>`;
+      `<div class="lt-toolbar">` +
+        `<input type="search" class="lt-filter-input" id="ltSquareFilter" value="${esc(state.room.squareFilter)}" placeholder="筛选房名、房主、正在播放曲目或房号..." />` +
+      `</div>` +
+      `<div id="ltRoomsMount"></div>`;
 
     const nickInput = $('#roomNickInput', v);
     nickInput?.addEventListener('change', () => setRoomNickname(nickInput.value));
-    $('#btnCreateRoom', v)?.addEventListener('click', () => {
+    $('#ltBtnCreate', v)?.addEventListener('click', () => {
       if (nickInput) setRoomNickname(nickInput.value);
-      createRoom();
+      openCreateRoomSheet();
     });
-    $('#roomJoinForm', v)?.addEventListener('submit', (e) => {
-      e.preventDefault();
+    $('#ltBtnJoin', v)?.addEventListener('click', () => {
       if (nickInput) setRoomNickname(nickInput.value);
-      joinRoomByCode($('#roomCodeInput', v)?.value || '');
+      openJoinRoomSheet();
     });
+    $('#ltBtnRefresh', v)?.addEventListener('click', () => loadSquareRooms());
+    $('#ltActiveBanner', v)?.addEventListener('click', () => navigate(`#/room/${state.room.code}`));
+    $('#ltSquareFilter', v)?.addEventListener('input', (e) => {
+      state.room.squareFilter = e.target.value;
+      renderRoomSquareList();
+    });
+    v.querySelectorAll('.lt-seg-btn').forEach((b) => {
+      b.addEventListener('click', () => {
+        state.room.pageTab = b.dataset.tab;
+        v.querySelectorAll('.lt-seg-btn').forEach((x) => x.classList.toggle('is-active', x === b));
+        renderRoomSquareList();
+      });
+    });
+
+    renderRoomSquareList();
+    loadSquareRooms({ silent: state.room.squareRooms.length > 0 });
     return;
   }
 
+  // View B: Active Room Hub (Sonify RoomHubSheet full-page view)
+  const owner = isRoomOwner();
   v.innerHTML =
-    `<div id="roomActiveRoot" style="display:flex;flex-direction:column;gap:26px">` +
+    `<div id="roomActiveRoot" style="display:flex;flex-direction:column;gap:24px">` +
       `<div class="room-header">` +
         `<div>` +
-          `<p class="eyebrow">LISTEN TOGETHER · ROOM CODE</p>` +
+          `<p class="eyebrow">LISTEN TOGETHER · ${state.room.privacy === 1 ? '公开广场房' : '私密房'}${state.room.notice ? ` · ${esc(state.room.notice)}` : ''}</p>` +
           `<div class="room-code-row">` +
-            `<h1 class="room-code-display">${esc(state.room.code)}</h1>` +
-            `<span class="room-sync-tag"><span class="room-live-dot"></span>全员协作同步</span>` +
+            `<h1 class="room-code-display" style="font-family:var(--font-serif);letter-spacing:0">${esc(state.room.roomName || state.room.code)}</h1>` +
+            `<span class="lt-role-pill ${owner ? 'is-owner' : ''}">${owner ? '房主' : '听众'}</span>` +
+            `<span class="room-sync-tag"><span class="room-live-dot"></span>${esc(state.room.code)}</span>` +
           `</div>` +
         `</div>` +
         `<div class="room-actions">` +
-          `<button type="button" class="btn-ink" id="btnCopyInvite">复制邀请链接</button>` +
-          `<button type="button" class="btn-paper" id="btnRoomGoPick">去点歌</button>` +
+          `<button type="button" class="btn-ink" id="btnRoomSongPicker">${owner ? '房内选歌' : '向房主点歌'}</button>` +
+          `<button type="button" class="btn-paper" id="btnCopyInvite">复制邀请链接</button>` +
+          `<button type="button" class="btn-paper" id="btnBackSquare">广场</button>` +
           `<button type="button" class="btn-paper" id="btnLeaveRoom">退出房间</button>` +
+          (owner
+            ? `<button type="button" class="lt-hold-dismiss" id="btnHoldDismiss" title="长按解散房间"><span class="lt-hold-fill"></span><span class="lt-hold-label">解散房间</span></button>`
+            : '') +
         `</div>` +
       `</div>` +
       `<div class="room-autoplay-banner" id="roomUnlockBanner" hidden>` +
@@ -2160,14 +2979,12 @@ function renderRoomPage(codeParam) {
       `<div class="room-grid">` +
         `<div class="room-main-col">` +
           `<div class="room-now-strip" id="roomNowBox"></div>` +
-          `<section class="sec">` +
-            `<div class="sec-head"><h2>在线成员</h2><span class="sec-more" id="roomMemberCount">1 ONLINE</span></div>` +
-            `<div class="room-members" id="roomMembersList"></div>` +
-          `</section>` +
-          `<section class="sec">` +
-            `<div class="sec-head"><h2>共享队列</h2><a class="sec-more" href="#/search">搜索加歌 →</a></div>` +
-            `<div id="roomQueueMount"></div>` +
-          `</section>` +
+          `<div class="lt-seg" role="tablist" style="align-self:flex-start">` +
+            `<button type="button" class="lt-seg-btn ${state.room.hubTab === 'queue' ? 'is-active' : ''}" data-hub="queue">房间歌单</button>` +
+            `<button type="button" class="lt-seg-btn ${state.room.hubTab === 'orders' ? 'is-active' : ''}" data-hub="orders">点歌队列<span class="lt-seg-badge" id="ltOrderTabBadge" ${state.room.orders.length ? '' : 'hidden'}>${state.room.orders.length}</span></button>` +
+            `<button type="button" class="lt-seg-btn ${state.room.hubTab === 'members' ? 'is-active' : ''}" data-hub="members">在线成员 (${state.room.members.length})</button>` +
+          `</div>` +
+          `<div id="ltHubTabMount"></div>` +
         `</div>` +
         `<aside class="room-chat-col">` +
           `<div class="room-chat-head"><h3>房间聊天与动态</h3><span>REAL-TIME</span></div>` +
@@ -2180,21 +2997,32 @@ function renderRoomPage(codeParam) {
       `</div>` +
     `</div>`;
 
+  $('#btnRoomSongPicker', v)?.addEventListener('click', openRoomSongPickerSheet);
   $('#btnCopyInvite', v)?.addEventListener('click', async () => {
     const inviteUrl = `${location.origin}${location.pathname}#/room/${state.room.code}`;
     try {
       await navigator.clipboard.writeText(inviteUrl);
-      toast(`已复制邀请链接（房间号 ${state.room.code}）`);
+      toast(`已复制邀请链接（房号 ${state.room.code}）`);
     } catch {
       toast(`房间号：${state.room.code}（可手动复制地址栏链接）`, 3200);
     }
   });
-  $('#btnRoomGoPick', v)?.addEventListener('click', () => navigate('#/home'));
-  $('#btnLeaveRoom', v)?.addEventListener('click', leaveRoom);
+  $('#btnBackSquare', v)?.addEventListener('click', () => navigate('#/room'));
+  $('#btnLeaveRoom', v)?.addEventListener('click', () => leaveRoom({ restoreSnapshot: true }));
+  bindHoldToDismiss($('#btnHoldDismiss', v), dismissRoom);
   $('#btnUnlockSync', v)?.addEventListener('click', () => {
     state.room.needsAutoplayUnlock = false;
+    state.room.guestLocallyPaused = false;
+    forceSyncRoom();
     audio.play().then(() => updatePlayUI()).catch(() => {});
     refreshRoomUIOnly();
+  });
+  v.querySelectorAll('[data-hub]').forEach((b) => {
+    b.addEventListener('click', () => {
+      state.room.hubTab = b.dataset.hub;
+      v.querySelectorAll('[data-hub]').forEach((x) => x.classList.toggle('is-active', x === b));
+      refreshRoomUIOnly();
+    });
   });
   $('#roomChatForm', v)?.addEventListener('submit', (e) => {
     e.preventDefault();
