@@ -2358,16 +2358,20 @@ function syncGuestToPlayback(pb, serverNow = Date.now(), { forceSync = false } =
 }
 
 function updateRoomTelemetryText() {
-  const el = $('#roomSyncTelemetry');
-  if (!el || !state.room.code) return;
-  const rtt = state.room.lastRttMs ? ` · RTT ${state.room.lastRttMs}ms` : '';
-  if (isRoomOwner()) {
-    el.textContent = `HOST TURNTABLE · 房主控场${rtt}`;
-  } else {
-    const label = state.room.guestLocallyPaused
-      ? '本地已暂停'
-      : (state.room.syncModeLabel || '跟听同步');
-    el.textContent = `GUEST FOLLOW · ${label}${rtt}`;
+  const statusEl = $('#roomSyncTelemetry');
+  const rttEl = $('#roomSyncRtt');
+  if (!state.room.code) return;
+  if (statusEl) {
+    if (isRoomOwner()) {
+      statusEl.textContent = '房主控场 · 实时广播';
+    } else {
+      statusEl.textContent = state.room.guestLocallyPaused
+        ? '本地已暂停'
+        : (state.room.syncModeLabel || '跟听同步中');
+    }
+  }
+  if (rttEl) {
+    rttEl.textContent = state.room.lastRttMs ? `RTT ${state.room.lastRttMs}ms` : '';
   }
 }
 
@@ -3074,7 +3078,10 @@ function refreshRoomUIOnly() {
         `<div class="vinyl-disc" aria-hidden="true"><span class="vinyl-label"></span></div>` +
       `</div>` +
       `<div class="room-now-meta">` +
-        `<p class="eyebrow" id="roomSyncTelemetry">${owner ? 'HOST TURNTABLE · 房主控场' : 'GUEST FOLLOW · 跟听同步'}${state.room.guestLocallyPaused ? ' · 本地已暂停' : ''}</p>` +
+        `<div class="lt-telemetry-row">` +
+          `<span class="lt-telemetry-chip"><span class="room-live-dot"></span><span id="roomSyncTelemetry">${owner ? '房主控场 · 实时广播' : (state.room.guestLocallyPaused ? '本地已暂停' : (state.room.syncModeLabel || '跟听同步中'))}</span></span>` +
+          `<span class="lt-telemetry-rtt" id="roomSyncRtt">${state.room.lastRttMs ? `RTT ${state.room.lastRttMs}ms` : ''}</span>` +
+        `</div>` +
         `<h3>${esc(curSong ? curSong.title : '房间暂无正在播放的歌曲')}</h3>` +
         `<p>${esc(curSong ? curSong.artist : (owner ? '点击“房内选歌”或从首页/榜单选歌即可开启全房同步' : '等待房主放歌，你也可以点击“向房主点歌”'))}</p>` +
         `<div class="room-now-controls">` +
@@ -3221,39 +3228,43 @@ function renderRoomSquareList() {
     return;
   }
 
-  const grid = document.createElement('div');
-  grid.className = 'lt-room-list';
+  const listEl = document.createElement('div');
+  listEl.className = 'lt-room-list';
   list.forEach((r) => {
     const isCurrent = state.room.code === r.code;
     const isHost = r.ownerUid === state.room.uid || r.isOwner;
     const cover = r.currentCover ? hdCoverUrl(r.currentCover, 300) : PLACEHOLDER_COVER;
-    const card = document.createElement('article');
-    card.className = 'lt-room-card' + (isCurrent ? ' is-current' : '');
-    card.innerHTML =
-      `<div class="lt-room-card-top">` +
-        `<img class="lt-room-cover" src="${esc(cover)}" alt="" loading="lazy" />` +
-        `<div class="lt-room-info">` +
-          `<h3>${esc(r.name || `房间 ${r.code}`)}</h3>` +
-          `<p>${esc(r.currentSongName ? `${r.currentSongName} · ${r.currentArtistName}` : '等待房主点歌')}</p>` +
-        `</div>` +
-        `<span class="lt-wave ${r.playing ? 'is-playing' : ''}" aria-hidden="true"><i></i><i></i><i></i></span>` +
+    const tintCls = `tint-${hashTintIndex(r.code)}`;
+    const row = document.createElement('article');
+    row.className = 'lt-room-row';
+    row.innerHTML =
+      `<div class="lt-mini-sleeve ${tintCls}">` +
+        `<div class="sleeve-cover"><img src="${esc(cover)}" alt="" loading="lazy" /></div>` +
+        `<div class="vinyl-disc" aria-hidden="true"><span class="vinyl-label"></span></div>` +
       `</div>` +
-      `<div class="lt-room-card-foot">` +
-        `<span>房主 ${esc(r.ownerName || '听友')} · ${esc(r.code)}</span>` +
+      `<div class="lt-room-info">` +
+        `<h3>${esc(r.name || `房间 ${r.code}`)}</h3>` +
+        `<p>${esc(r.currentSongName ? `${r.currentSongName} · ${r.currentArtistName}` : `房主 ${r.ownerName || '听友'} · 等待点歌`)}</p>` +
+      `</div>` +
+      `<span class="lt-wave ${r.playing ? 'is-playing' : ''}" aria-hidden="true"><i></i><i></i><i></i></span>` +
+      `<div class="lt-room-meta-right">` +
         `<span style="display:inline-flex;align-items:center;gap:6px">` +
-          (isCurrent ? `<span class="lt-role-pill is-owner">当前房间</span>` : (isHost ? `<span class="lt-role-pill">我创建的</span>` : '')) +
-          `<span>${r.memberCount ?? 0} 人在线</span>` +
+          (isCurrent ? `<span class="lt-role-pill is-owner">当前</span>` : (isHost ? `<span class="lt-role-pill">我的</span>` : '')) +
+          `<span>NO. ${esc(r.code)}</span>` +
         `</span>` +
+        `<span>${r.memberCount ?? 0} 人在线 · ${esc(r.ownerName || '听友')}</span>` +
       `</div>`;
-    card.querySelector('img').onerror = function () { this.src = PLACEHOLDER_COVER; };
-    card.addEventListener('click', () => {
+    const img = row.querySelector('img');
+    img.onerror = function () { this.src = PLACEHOLDER_COVER; };
+    if (r.currentCover) tintElementFromCover(row.querySelector('.lt-mini-sleeve'), r.currentCover);
+    row.addEventListener('click', () => {
       if (isCurrent) navigate(`#/room/${r.code}`);
       else openRoomPreviewSheet(r.code);
     });
-    grid.appendChild(card);
+    listEl.appendChild(row);
   });
   mount.innerHTML = '';
-  mount.appendChild(grid);
+  mount.appendChild(listEl);
 }
 
 function renderRoomPage(codeParam) {
@@ -3271,9 +3282,8 @@ function renderRoomPage(codeParam) {
     const bannerCover = curSong?.artwork ? hdCoverUrl(curSong.artwork, 200) : PLACEHOLDER_COVER;
     v.innerHTML =
       `<div class="lt-topbar">` +
-        `<div>` +
-          `<p class="eyebrow">LISTEN TOGETHER · SONIFY SYNC</p>` +
-          `<h1 class="page-title" style="margin:2px 0 0">一起听</h1>` +
+        `<div class="lt-title-wrap">` +
+          `<h1>一起听 <em>· 唱片同频</em></h1>` +
         `</div>` +
         `<div class="lt-toolbar">` +
           `<button type="button" class="btn-ink" id="ltBtnCreate">创建房间</button>` +
@@ -3284,15 +3294,18 @@ function renderRoomPage(codeParam) {
       (state.room.code
         ? `<div class="lt-active-banner" id="ltActiveBanner">` +
             `<div class="lt-active-left">` +
-              `<img class="lt-active-cover" src="${esc(bannerCover)}" alt="" />` +
+              `<div class="lt-mini-sleeve ${`tint-${hashTintIndex(state.room.code)}`}">` +
+                `<div class="sleeve-cover"><img src="${esc(bannerCover)}" alt="" /></div>` +
+                `<div class="vinyl-disc" aria-hidden="true"><span class="vinyl-label"></span></div>` +
+              `</div>` +
               `<div class="lt-active-meta">` +
-                `<h3><span class="room-live-dot" style="display:inline-block;margin-right:6px"></span>${esc(state.room.roomName || state.room.code)}</h3>` +
-                `<p>${state.room.isOwner ? '房主' : '听众'} · ${state.room.members.length} 人在线 · ${esc(curSong ? `${curSong.title} — ${curSong.artist}` : '暂无正在播放的歌曲')}</p>` +
+                `<h3><span class="room-live-dot" style="display:inline-block;margin-right:8px"></span>${esc(state.room.roomName || state.room.code)}</h3>` +
+                `<p>${state.room.isOwner ? '房主' : '听众'} · NO. ${esc(state.room.code)} · ${state.room.members.length} 人在线 · ${esc(curSong ? `${curSong.title} — ${curSong.artist}` : '等待放歌')}</p>` +
               `</div>` +
             `</div>` +
-            `<div style="display:flex;align-items:center;gap:10px">` +
+            `<div style="display:flex;align-items:center;gap:12px">` +
               `<span class="lt-wave ${state.playing ? 'is-playing' : ''}" aria-hidden="true"><i></i><i></i><i></i></span>` +
-              `<span class="btn-ink" style="height:34px;padding:0 14px;display:inline-flex;align-items:center;font-size:0.82rem">进入控制中心 →</span>` +
+              `<span class="btn-ink" style="height:36px;padding:0 16px;display:inline-flex;align-items:center;font-size:0.82rem">进入控制中心</span>` +
             `</div>` +
           `</div>`
         : '') +
@@ -3344,12 +3357,12 @@ function renderRoomPage(codeParam) {
     `<div id="roomActiveRoot" style="display:flex;flex-direction:column;gap:24px">` +
       `<div class="room-header">` +
         `<div>` +
-          `<p class="eyebrow">LISTEN TOGETHER · ${state.room.privacy === 1 ? '公开广场房' : '私密房'}${state.room.notice ? ` · ${esc(state.room.notice)}` : ''}</p>` +
           `<div class="room-code-row">` +
-            `<h1 class="room-code-display" style="font-family:var(--font-serif);letter-spacing:0">${esc(state.room.roomName || state.room.code)}</h1>` +
+            `<h1 class="room-code-display" style="font-family:var(--font-serif);font-weight:400;letter-spacing:-0.02em">${esc(state.room.roomName || state.room.code)}</h1>` +
             `<span class="lt-role-pill ${owner ? 'is-owner' : ''}">${owner ? '房主' : '听众'}</span>` +
-            `<span class="room-sync-tag"><span class="room-live-dot"></span>${esc(state.room.code)}</span>` +
+            `<span class="room-sync-tag"><span class="room-live-dot"></span>NO. ${esc(state.room.code)}</span>` +
           `</div>` +
+          (state.room.notice ? `<p style="margin:6px 0 0;font-family:var(--font-serif);font-style:italic;font-size:0.94rem;color:var(--ink-secondary)">${esc(state.room.notice)}</p>` : '') +
         `</div>` +
         `<div class="room-actions">` +
           `<button type="button" class="btn-ink" id="btnRoomSongPicker">${owner ? '房内选歌' : '向房主点歌'}</button>` +
