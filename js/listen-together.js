@@ -8,11 +8,13 @@
 (function (global) {
   'use strict';
 
-  const PLAYING_SYNC_DRIFT_TOLERANCE_MS = 2500;
-  const PAUSED_SYNC_DRIFT_TOLERANCE_MS = 1500;
-  const FORCE_SYNC_DRIFT_TOLERANCE_MS = 800;
+  const PLAYING_SYNC_DRIFT_TOLERANCE_MS = 2200;
+  const RATE_NUDGE_MIN_DRIFT_MS = 350;
+  const RATE_NUDGE_SETTLE_MS = 150;
+  const PAUSED_SYNC_DRIFT_TOLERANCE_MS = 1200;
+  const FORCE_SYNC_DRIFT_TOLERANCE_MS = 350;
   const SEEK_IDEMPOTENT_WINDOW_MS = 2500;
-  const SEEK_LATENCY_SAMPLE_MIN_MS = 80;
+  const SEEK_LATENCY_SAMPLE_MIN_MS = 60;
   const SEEK_LATENCY_LEAD_CAP_MS = 1200;
 
   const MY_ROOMS_KEY = 'lx_lt_my_rooms_v2';
@@ -26,16 +28,27 @@
   }
 
   /**
-   * Project remote playback position forward by whole seconds when playing,
-   * matching Sonify's projectRemotePosition().
+   * NTP-style half-RTT server clock offset EWMA.
+   */
+  function updateServerClockOffset(currentOffsetMs, hasSample, serverNow, reqStartMs, reqEndMs) {
+    if (!Number.isFinite(serverNow)) return currentOffsetMs || 0;
+    const rtt = Math.max(0, Math.min(4000, (reqEndMs || Date.now()) - (reqStartMs || Date.now())));
+    const midpoint = (reqStartMs || Date.now()) + rtt / 2;
+    const sample = Math.round(serverNow - midpoint);
+    if (!hasSample) return sample;
+    return Math.round(currentOffsetMs * 0.75 + sample * 0.25);
+  }
+
+  /**
+   * Project remote playback position forward continuously in milliseconds when playing.
    */
   function projectRemotePosition(remote, nowMs) {
     if (!remote) return 0;
     const base = Math.max(0, Number(remote.positionMs) || 0);
     if (!remote.playing) return base;
     const updatedAt = Number(remote.updatedAtMs) || nowMs;
-    const elapsedSec = Math.floor((nowMs - updatedAt) / 1000);
-    return base + (elapsedSec > 0 ? elapsedSec * 1000 : 0);
+    const elapsedMs = Math.max(0, nowMs - updatedAt);
+    return base + elapsedMs;
   }
 
   function buildSeekKey(roomCode, songKey, updatedAtMs, positionMs) {
@@ -112,10 +125,17 @@
 
     if (remote.playing && localPlaying) {
       const projected = projectRemotePosition(remote, nowMs);
+      const driftMs = projected - localPositionMs; // >0 means local is behind remote
+      const absDrift = Math.abs(driftMs);
       const tolerance = force ? FORCE_SYNC_DRIFT_TOLERANCE_MS : PLAYING_SYNC_DRIFT_TOLERANCE_MS;
-      if (Math.abs(projected - localPositionMs) > tolerance) {
-        return { action: 'SEEK', targetPositionMs: projected };
+      if (absDrift > tolerance) {
+        return { action: 'SEEK', targetPositionMs: projected, driftMs };
       }
+      if (!force && absDrift > RATE_NUDGE_MIN_DRIFT_MS) {
+        const rate = driftMs > 0 ? (absDrift > 1100 ? 1.06 : 1.035) : (absDrift > 1100 ? 0.94 : 0.965);
+        return { action: 'RATE_NUDGE', targetPositionMs: projected, driftMs, rate };
+      }
+      return { action: 'NONE', targetPositionMs: projected, driftMs };
     }
 
     if (!remote.playing && !localPlaying) {
@@ -181,10 +201,13 @@
 
   global.SonifyListenTogether = {
     PLAYING_SYNC_DRIFT_TOLERANCE_MS,
+    RATE_NUDGE_MIN_DRIFT_MS,
+    RATE_NUDGE_SETTLE_MS,
     PAUSED_SYNC_DRIFT_TOLERANCE_MS,
     FORCE_SYNC_DRIFT_TOLERANCE_MS,
     SEEK_IDEMPOTENT_WINDOW_MS,
     roomSongKey,
+    updateServerClockOffset,
     projectRemotePosition,
     buildSeekKey,
     shouldApplyRemoteSeek,
