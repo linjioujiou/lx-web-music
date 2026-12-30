@@ -146,6 +146,48 @@ function pruneMembers(room, now) {
   return room.members.length !== before;
 }
 
+function canControlRoom(room, uid) {
+  if (!room || !uid) return false;
+  return room.ownerUid === uid || (room.tempHostUid && room.tempHostUid === uid);
+}
+
+function reconcileHost(room, now) {
+  if (!room || !Array.isArray(room.members)) return false;
+  let changed = false;
+  const ownerOnline = room.members.some((m) => m.uid === room.ownerUid);
+  if (ownerOnline) {
+    if (room.tempHostUid) {
+      room.tempHostUid = '';
+      room.tempHostName = '';
+      changed = true;
+    }
+  } else if (room.members.length > 0) {
+    const tempOnline = room.tempHostUid && room.members.some((m) => m.uid === room.tempHostUid);
+    if (!tempOnline) {
+      const nextHost = room.members[0];
+      room.tempHostUid = nextHost.uid;
+      room.tempHostName = nextHost.name;
+      pushMessage(room, { type: 'sys', text: `原房主暂离，由 ${nextHost.name} 临时接管播控` });
+      changed = true;
+    }
+  } else if (room.tempHostUid) {
+    room.tempHostUid = '';
+    room.tempHostName = '';
+    changed = true;
+  }
+  if (room.vote && (room.vote.expiresAt || 0) <= now) {
+    room.vote = null;
+    changed = true;
+  }
+  return changed;
+}
+
+function sanitizePublicRoom(room) {
+  if (!room) return null;
+  const { password, ...rest } = room;
+  return { ...rest, hasPassword: Boolean(password) };
+}
+
 function buildRoomBrief(room) {
   const curSong =
     Array.isArray(room.playback?.queue) && room.playback.currentIndex >= 0
@@ -156,9 +198,12 @@ function buildRoomBrief(room) {
     name: room.name || `${room.ownerName || '听友'}的房间`,
     notice: room.notice || '',
     privacy: room.privacy ?? 1,
+    hasPassword: Boolean(room.password),
     capacity: room.capacity || 20,
     ownerUid: room.ownerUid || '',
     ownerName: room.ownerName || '房主',
+    tempHostUid: room.tempHostUid || '',
+    tempHostName: room.tempHostName || '',
     memberCount: Array.isArray(room.members) ? room.members.length : 0,
     currentSongName: curSong?.title || '',
     currentArtistName: curSong?.artist || '',
@@ -206,6 +251,11 @@ async function handleGet(request, env) {
   const action = (searchParams.get('action') || '').trim();
   const now = Date.now();
 
+  // Ultra-fast zero-KV NTP clock calibration endpoint (inspired by Yueby/music-together)
+  if (action === 'ping') {
+    return json({ code: 0, serverNow: now });
+  }
+
   if (action === 'square') {
     const raw = await kvGet(env, INDEX_KEY);
     const list = (Array.isArray(raw) ? raw : []).filter(
@@ -245,12 +295,14 @@ async function handleGet(request, env) {
   }
 
   let dirty = pruneMembers(room, now);
+  if (reconcileHost(room, now)) dirty = true;
   if (uid) {
     const me = room.members.find((m) => m.uid === uid);
     if (me) {
       if (name && me.name !== name) {
         me.name = name;
         if (room.ownerUid === uid) room.ownerName = name;
+        if (room.tempHostUid === uid) room.tempHostName = name;
         dirty = true;
       }
       if (now - (me.lastSeen || 0) > HEARTBEAT_WRITE_GAP_MS) {
@@ -271,7 +323,7 @@ async function handleGet(request, env) {
     return json({ code: 0, unchanged: true, rev: room.rev, serverNow: now });
   }
 
-  return json({ code: 0, room, brief: buildRoomBrief(room), serverNow: now });
+  return json({ code: 0, room: sanitizePublicRoom(room), brief: buildRoomBrief(room), serverNow: now });
 }
 
 async function handlePost(request, env) {
@@ -299,6 +351,7 @@ async function handlePost(request, env) {
 
     const roomName = sanitizeText(body?.roomName, 36) || `${name}的一起听`;
     const notice = sanitizeText(body?.notice, 80);
+    const password = sanitizeText(body?.password, 24);
     const privacy = Number(body?.privacy) === 2 ? 2 : 1; // 1=公开广场, 2=私密
     const capacity = Math.min(Math.max(parseInt(body?.capacity || '20', 10) || 20, 2), 50);
 
@@ -313,10 +366,14 @@ async function handlePost(request, env) {
       code,
       name: roomName,
       notice,
+      password,
       privacy,
       capacity,
       ownerUid: uid,
       ownerName: name,
+      tempHostUid: '',
+      tempHostName: '',
+      vote: null,
       createdAt: now,
       updatedAt: now,
       rev: 1,
@@ -337,12 +394,12 @@ async function handlePost(request, env) {
     };
     pushMessage(room, {
       type: 'sys',
-      text: `${name} 创建了${privacy === 1 ? '公开' : '私密'}房间「${roomName}」`,
+      text: `${name} 创建了${privacy === 1 ? '公开' : '私密'}${password ? '加密' : ''}房间「${roomName}」`,
     });
 
     await saveRoom(env, room);
     if (privacy === 1) await updateRoomIndex(env, room);
-    return json({ code: 0, room, brief: buildRoomBrief(room), serverNow: now });
+    return json({ code: 0, room: sanitizePublicRoom(room), brief: buildRoomBrief(room), serverNow: now });
   }
 
   const code = sanitizeCode(body?.code);
@@ -360,6 +417,12 @@ async function handlePost(request, env) {
   if (action === 'join') {
     let me = room.members.find((m) => m.uid === uid);
     if (!me) {
+      if (room.password && room.ownerUid !== uid) {
+        const inputPwd = sanitizeText(body?.password, 24);
+        if (inputPwd !== room.password) {
+          return json({ code: 403, needPassword: true, message: inputPwd ? '房间密码不正确' : '该房间需要密码才能加入' }, 403);
+        }
+      }
       if (room.members.length >= (room.capacity || 20) && room.ownerUid !== uid) {
         return json({ code: 403, message: '房间人数已满' }, 403);
       }
@@ -373,11 +436,12 @@ async function handlePost(request, env) {
       me.name = name;
       me.lastSeen = now;
     }
+    reconcileHost(room, now);
     room.rev += 1;
     room.updatedAt = now;
     await saveRoom(env, room);
     if (room.privacy === 1) await updateRoomIndex(env, room);
-    return json({ code: 0, room, brief: buildRoomBrief(room), serverNow: now });
+    return json({ code: 0, room: sanitizePublicRoom(room), brief: buildRoomBrief(room), serverNow: now });
   }
 
   if (action === 'leave') {
@@ -388,6 +452,7 @@ async function handlePost(request, env) {
         type: 'sys',
         text: room.ownerUid === uid ? `房主 ${name} 暂时离开了房间` : `${name} 离开了房间`,
       });
+      reconcileHost(room, now);
       room.rev += 1;
       room.updatedAt = now;
       await saveRoom(env, room);
@@ -421,9 +486,10 @@ async function handlePost(request, env) {
   }
 
   if (action === 'sync') {
-    if (room.ownerUid !== uid) {
-      return json({ code: 403, message: '当前为听众身份，仅房主可控制房间播放' }, 403);
+    if (!canControlRoom(room, uid)) {
+      return json({ code: 403, message: '当前为听众身份，仅房主/临时主持可控制房间播放' }, 403);
     }
+    const prevIdx = room.playback.currentIndex;
     if (Array.isArray(body.queue)) {
       room.playback.queue = body.queue.map(sanitizeSong).filter(Boolean).slice(0, MAX_QUEUE);
     }
@@ -432,6 +498,9 @@ async function handlePost(request, env) {
         body.currentIndex >= 0 && body.currentIndex < room.playback.queue.length
           ? body.currentIndex
           : -1;
+    }
+    if (room.playback.currentIndex !== prevIdx) {
+      room.vote = null;
     }
     if (typeof body.playing === 'boolean') room.playback.playing = body.playing;
     if (typeof body.positionMs === 'number' && Number.isFinite(body.positionMs)) {
@@ -451,7 +520,53 @@ async function handlePost(request, env) {
     room.updatedAt = now;
     await saveRoom(env, room);
     if (room.privacy === 1) await updateRoomIndex(env, room);
-    return json({ code: 0, room, brief: buildRoomBrief(room), serverNow: now });
+    return json({ code: 0, room: sanitizePublicRoom(room), brief: buildRoomBrief(room), serverNow: now });
+  }
+
+  if (action === 'vote_skip') {
+    if (!room.playback.queue.length || room.playback.currentIndex < 0) {
+      return json({ code: 400, message: '当前没有正在播放的歌曲' }, 400);
+    }
+    if (room.vote && (room.vote.expiresAt <= now || room.vote.trackIndex !== room.playback.currentIndex)) {
+      room.vote = null;
+    }
+    if (!room.vote) {
+      room.vote = {
+        type: 'skip',
+        trackIndex: room.playback.currentIndex,
+        startedBy: uid,
+        startedByName: name,
+        voters: [uid],
+        expiresAt: now + 30000,
+      };
+      pushMessage(room, { type: 'sys', text: `${name} 发起了「投票切歌」` });
+    } else if (!room.vote.voters.includes(uid)) {
+      room.vote.voters.push(uid);
+    }
+
+    const needed = Math.max(1, Math.ceil(room.members.length / 2));
+    let passed = false;
+    if (room.vote.voters.length >= needed) {
+      passed = true;
+      const nextIdx = (room.playback.currentIndex + 1) % room.playback.queue.length;
+      const nextSong = room.playback.queue[nextIdx];
+      room.playback.currentIndex = nextIdx;
+      room.playback.positionMs = 0;
+      room.playback.playing = true;
+      room.playback.updatedAtMs = now;
+      room.playback.updatedBy = uid;
+      room.playback.updatedByName = name;
+      room.vote = null;
+      pushMessage(room, {
+        type: 'sys',
+        text: `投票切歌通过，已切换至《${nextSong?.title || '下一首'}》`,
+      });
+    }
+    room.rev += 1;
+    room.updatedAt = now;
+    await saveRoom(env, room);
+    if (room.privacy === 1) await updateRoomIndex(env, room);
+    return json({ code: 0, passed, needed, room: sanitizePublicRoom(room), serverNow: now });
   }
 
   if (action === 'order_song') {
@@ -459,7 +574,7 @@ async function handlePost(request, env) {
     if (!song) return json({ code: 400, message: '无效的歌曲信息' }, 400);
     const key = songKey(song);
     if (room.orders.some((o) => songKey(o.song) === key)) {
-      return json({ code: 0, duplicate: true, room, serverNow: now });
+      return json({ code: 0, duplicate: true, room: sanitizePublicRoom(room), serverNow: now });
     }
     if (room.orders.length >= MAX_ORDERS) {
       return json({ code: 400, message: '点歌队列已满，请等待房主处理' }, 400);
@@ -475,12 +590,12 @@ async function handlePost(request, env) {
     room.rev += 1;
     room.updatedAt = now;
     await saveRoom(env, room);
-    return json({ code: 0, room, serverNow: now });
+    return json({ code: 0, room: sanitizePublicRoom(room), serverNow: now });
   }
 
   if (action === 'approve_order') {
-    if (room.ownerUid !== uid) {
-      return json({ code: 403, message: '仅房主可审核点歌' }, 403);
+    if (!canControlRoom(room, uid)) {
+      return json({ code: 403, message: '仅房主/临时主持可审核点歌' }, 403);
     }
     const orderId = sanitizeText(body.orderId, 64);
     const idx = room.orders.findIndex((o) => o.id === orderId);
@@ -509,13 +624,13 @@ async function handlePost(request, env) {
     room.updatedAt = now;
     await saveRoom(env, room);
     if (room.privacy === 1) await updateRoomIndex(env, room);
-    return json({ code: 0, room, approvedSong: entry.song, targetIndex, playNow, serverNow: now });
+    return json({ code: 0, room: sanitizePublicRoom(room), approvedSong: entry.song, targetIndex, playNow, serverNow: now });
   }
 
   if (action === 'reject_order') {
     const orderId = sanitizeText(body.orderId, 64);
     const idx = room.orders.findIndex((o) => o.id === orderId);
-    if (idx < 0) return json({ code: 0, room, serverNow: now });
+    if (idx < 0) return json({ code: 0, room: sanitizePublicRoom(room), serverNow: now });
     const entry = room.orders[idx];
     if (room.ownerUid !== uid && entry.orderUid !== uid) {
       return json({ code: 403, message: '无权移除该点歌' }, 403);
@@ -524,7 +639,7 @@ async function handlePost(request, env) {
     room.rev += 1;
     room.updatedAt = now;
     await saveRoom(env, room);
-    return json({ code: 0, room, serverNow: now });
+    return json({ code: 0, room: sanitizePublicRoom(room), serverNow: now });
   }
 
   if (action === 'chat') {
@@ -540,7 +655,7 @@ async function handlePost(request, env) {
     room.rev += 1;
     room.updatedAt = now;
     await saveRoom(env, room);
-    return json({ code: 0, room, serverNow: now });
+    return json({ code: 0, room: sanitizePublicRoom(room), serverNow: now });
   }
 
   if (action === 'rename') {
@@ -550,7 +665,7 @@ async function handlePost(request, env) {
     room.updatedAt = now;
     await saveRoom(env, room);
     if (room.privacy === 1) await updateRoomIndex(env, room);
-    return json({ code: 0, room, serverNow: now });
+    return json({ code: 0, room: sanitizePublicRoom(room), serverNow: now });
   }
 
   return json({ code: 400, message: `未知操作: ${action}` }, 400);

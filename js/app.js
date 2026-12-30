@@ -113,7 +113,12 @@ const state = {
     capacity: 20,
     ownerUid: '',
     ownerName: '',
+    tempHostUid: '',
+    tempHostName: '',
+    hasPassword: false,
     isOwner: false,
+    isTempHost: false,
+    vote: null,
     rev: 0,
     members: [],
     orders: [],
@@ -128,6 +133,7 @@ const state = {
     hasClockSample: false,
     lastRttMs: 0,
     lastDriftMs: 0,
+    driftSamples: [],
     syncModeLabel: '',
     lastHostAnchorAt: 0,
     failedSongKey: '',
@@ -1942,11 +1948,15 @@ function renderQueuePage() {
 const LT = () => window.SonifyListenTogether;
 
 function isRoomOwner() {
+  return Boolean(state.room.code && (state.room.isOwner || state.room.isTempHost));
+}
+
+function isTrueRoomOwner() {
   return Boolean(state.room.code && state.room.isOwner);
 }
 
 function isRoomGuest() {
-  return Boolean(state.room.code && !state.room.isOwner);
+  return Boolean(state.room.code && !state.room.isOwner && !state.room.isTempHost);
 }
 
 function initRoomIdentity() {
@@ -1988,7 +1998,7 @@ function updateRoomBadges() {
     els.roomStatusPill.hidden = !active;
     if (active) {
       els.roomStatusPill.href = `#/room/${state.room.code}`;
-      const roleText = state.room.isOwner ? '房主' : '听众';
+      const roleText = state.room.isOwner ? '房主' : (state.room.isTempHost ? '临时主持' : '听众');
       if (els.roomPillText) {
         els.roomPillText.textContent = `${state.room.roomName || state.room.code} · ${roleText} · ${count}人`;
       }
@@ -2036,36 +2046,53 @@ function restorePreRoomSnapshot() {
   }
 }
 
-function recordServerClock(serverNow, t0, t1) {
+function recordServerClock(serverNow, perfStart, perfEnd, localDateStart) {
   if (!Number.isFinite(serverNow)) return;
-  const rtt = Math.max(0, Math.min(4000, t1 - t0));
-  state.room.lastRttMs = Math.round(rtt);
   const lt = LT();
-  if (lt?.updateServerClockOffset) {
-    state.room.serverOffsetMs = lt.updateServerClockOffset(
-      state.room.serverOffsetMs,
-      state.room.hasClockSample,
-      serverNow,
-      t0,
-      t1
-    );
-  } else {
-    state.room.serverOffsetMs = Math.round(serverNow - (t0 + rtt / 2));
+  if (lt?.recordClockSample) {
+    const rtt = lt.recordClockSample(serverNow, perfStart, perfEnd, localDateStart);
+    if (rtt != null) state.room.lastRttMs = lt.getMedianRTT() || rtt;
+    state.room.hasClockSample = true;
+    return;
   }
+  const rtt = Math.max(0, Math.min(4000, perfEnd - perfStart));
+  state.room.lastRttMs = Math.round(rtt);
+  state.room.serverOffsetMs = Math.round(serverNow - (localDateStart + rtt / 2));
   state.room.hasClockSample = true;
+}
+
+async function runInitialClockCalibration() {
+  const lt = LT();
+  if (!lt?.recordClockSample) return;
+  for (let i = 0; i < 4; i++) {
+    if (!state.room.code) return;
+    try {
+      const perfStart = performance.now();
+      const localDateStart = Date.now();
+      const res = await fetch('/api/room?action=ping', { cache: 'no-store' });
+      const data = await res.json().catch(() => null);
+      if (data?.serverNow) {
+        recordServerClock(data.serverNow, perfStart, performance.now(), localDateStart);
+      }
+    } catch {}
+    if (i < 3) await new Promise((r) => setTimeout(r, 60));
+  }
+  updateRoomTelemetryText();
 }
 
 async function apiRoomGet(params) {
   const qs = new URLSearchParams(params);
-  const t0 = Date.now();
+  const perfStart = performance.now();
+  const localDateStart = Date.now();
   const res = await fetch(`/api/room?${qs}`, { cache: 'no-store' });
   const data = await res.json().catch(() => null);
-  if (data?.serverNow) recordServerClock(data.serverNow, t0, Date.now());
+  if (data?.serverNow) recordServerClock(data.serverNow, perfStart, performance.now(), localDateStart);
   return { status: res.status, ok: res.ok, data };
 }
 
 async function apiRoomPost(payload) {
-  const t0 = Date.now();
+  const perfStart = performance.now();
+  const localDateStart = Date.now();
   const res = await fetch('/api/room', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -2073,11 +2100,12 @@ async function apiRoomPost(payload) {
     cache: 'no-store',
   });
   const data = await res.json().catch(() => null);
-  if (data?.serverNow) recordServerClock(data.serverNow, t0, Date.now());
+  if (data?.serverNow) recordServerClock(data.serverNow, perfStart, performance.now(), localDateStart);
   if (!data || !res.ok || data.code !== 0) {
     const err = new Error(data?.message || `房间请求失败 (${res.status})`);
     err.status = res.status;
     err.dissolved = Boolean(data?.dissolved || res.status === 410);
+    err.needPassword = Boolean(data?.needPassword);
     throw err;
   }
   return data;
@@ -2118,7 +2146,12 @@ function resetActiveRoomState() {
   state.room.notice = '';
   state.room.ownerUid = '';
   state.room.ownerName = '';
+  state.room.tempHostUid = '';
+  state.room.tempHostName = '';
+  state.room.hasPassword = false;
   state.room.isOwner = false;
+  state.room.isTempHost = false;
+  state.room.vote = null;
   state.room.rev = 0;
   state.room.members = [];
   state.room.orders = [];
@@ -2128,13 +2161,15 @@ function resetActiveRoomState() {
   state.room.guestLocallyPaused = false;
   state.room.lastSeekKey = '';
   state.room.lastSeekAtMs = 0;
+  state.room.driftSamples = [];
+  LT()?.resetClockSync?.();
   updateRoomBadges();
 }
 
 function computeLiveRoomTargetSec(pb) {
   if (!pb) return 0;
   const lt = LT();
-  const estServerNow = Date.now() + (state.room.serverOffsetMs || 0);
+  const estServerNow = lt?.getServerTime ? lt.getServerTime() : (Date.now() + (state.room.serverOffsetMs || 0));
   const projectedMs = lt?.projectRemotePosition
     ? lt.projectRemotePosition(pb, estServerNow)
     : Math.max(0, Number(pb.positionMs) || 0) + (pb.playing ? Math.max(0, estServerNow - (pb.updatedAtMs || estServerNow)) : 0);
@@ -2201,9 +2236,10 @@ function syncGuestToPlayback(pb, serverNow = Date.now(), { forceSync = false } =
     }
 
     const lt = LT();
+    const estNow = lt?.getServerTime ? lt.getServerTime() : serverNow;
     const projectedMs = lt?.projectRemotePosition
-      ? lt.projectRemotePosition(pb, serverNow)
-      : Math.max(0, Number(pb.positionMs) || 0) + (pb.playing ? Math.max(0, serverNow - (pb.updatedAtMs || serverNow)) : 0);
+      ? lt.projectRemotePosition(pb, estNow)
+      : Math.max(0, Number(pb.positionMs) || 0) + (pb.playing ? Math.max(0, estNow - (pb.updatedAtMs || estNow)) : 0);
     const leadMs = pb.playing && lt?.seekLatencyLeadMs ? lt.seekLatencyLeadMs(state.room.seekLatencyEwmaMs) : 0;
     const targetMs = Math.max(0, projectedMs + leadMs);
     const durationReady = Number.isFinite(audio.duration) && audio.duration > 0;
@@ -2212,15 +2248,27 @@ function syncGuestToPlayback(pb, serverNow = Date.now(), { forceSync = false } =
       return durationReady ? Math.min(sec, Math.max(0, audio.duration - 0.5)) : sec;
     };
 
+    // 3-sample sliding median drift filter (from Yueby/music-together playbackSync.ts)
+    let smoothedDriftMs = null;
+    if (!forceSync && pb.playing && localPlaying && localSongKey === remoteKey) {
+      const rawDrift = projectedMs - localPositionMs;
+      state.room.driftSamples.push(rawDrift);
+      if (state.room.driftSamples.length > 3) state.room.driftSamples.shift();
+      smoothedDriftMs = lt?.medianDrift ? lt.medianDrift(state.room.driftSamples) : rawDrift;
+    } else {
+      state.room.driftSamples = [];
+    }
+
     const decision = lt?.decideSync
       ? lt.decideSync({
           localSongKey,
           localPlaying,
           localPositionMs,
           remote: pb,
-          nowMs: serverNow,
+          nowMs: estNow,
           guestLocallyPaused: state.room.guestLocallyPaused,
           force: forceSync,
+          smoothedDriftMs,
         })
       : {
           action: localSongKey === remoteKey ? (pb.playing ? 'RESUME' : 'PAUSE') : 'SWITCH_SONG',
@@ -2516,15 +2564,19 @@ async function forceSyncRoom() {
 }
 
 function applyRemoteRoom(room, serverNow = Date.now(), { forceSync = false, skipPlayback = false } = {}) {
-  state.room.serverOffsetMs = serverNow - Date.now();
   state.room.code = room.code;
   state.room.roomName = room.name || `${room.ownerName || '听友'}的房间`;
   state.room.notice = room.notice || '';
   state.room.privacy = room.privacy ?? 1;
+  state.room.hasPassword = Boolean(room.hasPassword);
   state.room.capacity = room.capacity || 20;
   state.room.ownerUid = room.ownerUid || '';
   state.room.ownerName = room.ownerName || '房主';
+  state.room.tempHostUid = room.tempHostUid || '';
+  state.room.tempHostName = room.tempHostName || '';
   state.room.isOwner = room.ownerUid === state.room.uid;
+  state.room.isTempHost = !state.room.isOwner && Boolean(room.tempHostUid && room.tempHostUid === state.room.uid);
+  state.room.vote = room.vote || null;
   state.room.rev = room.rev || 0;
   state.room.members = Array.isArray(room.members) ? room.members : [];
   state.room.orders = Array.isArray(room.orders) ? room.orders : [];
@@ -2538,6 +2590,7 @@ function applyRemoteRoom(room, serverNow = Date.now(), { forceSync = false, skip
     name: state.room.roomName,
     notice: state.room.notice,
     privacy: state.room.privacy,
+    hasPassword: state.room.hasPassword,
     capacity: state.room.capacity,
     ownerUid: state.room.ownerUid,
     ownerName: state.room.ownerName,
@@ -2551,7 +2604,7 @@ function applyRemoteRoom(room, serverNow = Date.now(), { forceSync = false, skip
 
   let syncResult = null;
   const pb = room.playback;
-  const shouldFollow = !skipPlayback && pb && (!state.room.isOwner || forceSync);
+  const shouldFollow = !skipPlayback && pb && (!isRoomOwner() || forceSync);
   if (shouldFollow) {
     syncResult = syncGuestToPlayback(pb, serverNow, { forceSync });
   }
@@ -2563,7 +2616,7 @@ function applyRemoteRoom(room, serverNow = Date.now(), { forceSync = false, skip
   return syncResult;
 }
 
-async function createRoomWithOptions({ roomName, notice, privacy, capacity }) {
+async function createRoomWithOptions({ roomName, notice, password = '', privacy, capacity }) {
   try {
     toast('正在创建一起听房间...', 0);
     const data = await apiRoomPost({
@@ -2572,6 +2625,7 @@ async function createRoomWithOptions({ roomName, notice, privacy, capacity }) {
       name: state.room.name,
       roomName,
       notice,
+      password,
       privacy,
       capacity,
       queue: state.queue,
@@ -2582,6 +2636,7 @@ async function createRoomWithOptions({ roomName, notice, privacy, capacity }) {
     });
     closeLtModal();
     applyRemoteRoom(data.room, data.serverNow, { skipPlayback: true });
+    runInitialClockCalibration();
     startRoomPolling();
     toast(`房间「${data.room.name}」已创建（房号 ${data.room.code}）`);
     navigate(`#/room/${data.room.code}`);
@@ -2590,7 +2645,7 @@ async function createRoomWithOptions({ roomName, notice, privacy, capacity }) {
   }
 }
 
-async function joinRoomByCode(rawCode) {
+async function joinRoomByCode(rawCode, password = '') {
   const code = String(rawCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
   if (code.length < 4) {
     toast('请输入 6 位房间号');
@@ -2604,21 +2659,87 @@ async function joinRoomByCode(rawCode) {
       code,
       uid: state.room.uid,
       name: state.room.name,
+      password,
     });
     closeLtModal();
     const isOwnerRejoin = data.room.ownerUid === state.room.uid;
     if (isOwnerRejoin) state.room.preRoomSnapshot = null;
     applyRemoteRoom(data.room, data.serverNow, { forceSync: !isOwnerRejoin || !audio.src });
+    runInitialClockCalibration();
     startRoomPolling();
     toast(isOwnerRejoin ? `已回到你的房间「${data.room.name}」` : `已加入「${data.room.name}」`);
     if (location.hash !== `#/room/${data.room.code}`) navigate(`#/room/${data.room.code}`);
     else renderRoomPage(data.room.code);
   } catch (err) {
+    if (err.needPassword) {
+      state.room.preRoomSnapshot = null;
+      toast(err.message || '该房间需要密码');
+      if (state.route.name === 'room' && state.route.param) navigate('#/room');
+      openRoomPreviewSheet(code);
+      return;
+    }
     if (err.dissolved) LT()?.markRoomDissolved(code);
     state.room.preRoomSnapshot = null;
     toast(err.message || '加入房间失败');
     if (state.route.name === 'room') renderRoomPage('');
   }
+}
+
+async function voteSkipRoom() {
+  if (!state.room.code) return;
+  try {
+    const data = await apiRoomPost({
+      action: 'vote_skip',
+      code: state.room.code,
+      uid: state.room.uid,
+      name: state.room.name,
+    });
+    if (data?.room) {
+      applyRemoteRoom(data.room, data.serverNow, { forceSync: Boolean(data.passed) });
+      toast(data.passed ? '投票通过，正在切换下一首' : '已投赞成票，等待其他成员表态');
+    }
+  } catch (err) {
+    toast(err.message || '投票失败');
+  }
+}
+
+function openAudioLatencySheet() {
+  const lt = LT();
+  const cur = lt?.getAudioLatencyOffsetMs ? lt.getAudioLatencyOffsetMs() : 0;
+  const sheet = openLtModal(
+    `<div class="lt-sheet-head"><h3>音频输出延迟微调</h3><button type="button" class="lt-sheet-close" aria-label="关闭">✕</button></div>` +
+    `<div class="lt-sheet-body">` +
+      `<p style="margin:0;font-size:0.88rem;color:var(--ink-secondary)">使用蓝牙耳机 / AirPods 收听时，可适当增加前瞻补偿（正值提前播放），让鼓点与房主严格对齐。</p>` +
+      `<div class="lt-field">` +
+        `<label>当前补偿：<strong id="ltLatVal" style="color:var(--ink)">${cur >= 0 ? '+' : ''}${cur} ms</strong></label>` +
+        `<input type="range" id="ltLatRange" min="-300" max="500" step="10" value="${cur}" style="padding:0;height:auto;border:0;background:transparent" />` +
+      `</div>` +
+      `<div class="lt-choice-row">` +
+        `<button type="button" class="lt-choice-btn ${cur === 0 ? 'is-active' : ''}" data-lat="0">有线 0ms</button>` +
+        `<button type="button" class="lt-choice-btn ${cur === 150 ? 'is-active' : ''}" data-lat="150">蓝牙 +150ms</button>` +
+        `<button type="button" class="lt-choice-btn ${cur === 250 ? 'is-active' : ''}" data-lat="250">AirPods +250ms</button>` +
+      `</div>` +
+      `<div class="lt-sheet-actions-row">` +
+        `<button type="button" class="btn-ink" id="ltLatDone">保存并校准</button>` +
+      `</div>` +
+    `</div>`
+  );
+  if (!sheet) return;
+  const range = sheet.querySelector('#ltLatRange');
+  const valEl = sheet.querySelector('#ltLatVal');
+  const setVal = (v) => {
+    const n = lt?.setAudioLatencyOffsetMs ? lt.setAudioLatencyOffsetMs(v) : Number(v);
+    if (range) range.value = String(n);
+    if (valEl) valEl.textContent = `${n >= 0 ? '+' : ''}${n} ms`;
+    sheet.querySelectorAll('[data-lat]').forEach((b) => b.classList.toggle('is-active', Number(b.dataset.lat) === n));
+  };
+  range?.addEventListener('input', () => setVal(range.value));
+  sheet.querySelectorAll('[data-lat]').forEach((b) => b.addEventListener('click', () => setVal(b.dataset.lat)));
+  sheet.querySelector('#ltLatDone')?.addEventListener('click', () => {
+    closeLtModal();
+    if (isRoomGuest()) forceSyncRoom();
+    else toast('音频延迟补偿已保存');
+  });
 }
 
 async function leaveRoom({ restoreSnapshot = true, silentNav = false } = {}) {
@@ -2762,6 +2883,7 @@ function openCreateRoomSheet() {
     `<form class="lt-sheet-body" id="ltCreateForm">` +
       `<div class="lt-field"><label>房间名称</label><input type="text" id="ltCreateName" maxlength="36" value="${esc(state.room.name)}的一起听" placeholder="给房间起个名字" required /></div>` +
       `<div class="lt-field"><label>房间公告（选填）</label><input type="text" id="ltCreateNotice" maxlength="80" placeholder="例如：深夜黑胶循环，欢迎点歌" /></div>` +
+      `<div class="lt-field"><label>房间密码（选填，留空则公开自由进入）</label><input type="password" id="ltCreatePwd" maxlength="24" placeholder="留空表示不设密码" autocomplete="new-password" /></div>` +
       `<div class="lt-field"><label>可见性</label>` +
         `<div class="lt-choice-row" id="ltPrivacyGroup">` +
           `<button type="button" class="lt-choice-btn is-active" data-val="1">公开（展示在广场）</button>` +
@@ -2802,6 +2924,7 @@ function openCreateRoomSheet() {
     createRoomWithOptions({
       roomName: sheet.querySelector('#ltCreateName')?.value || '',
       notice: sheet.querySelector('#ltCreateNotice')?.value || '',
+      password: sheet.querySelector('#ltCreatePwd')?.value || '',
       privacy,
       capacity,
     });
@@ -2868,16 +2991,18 @@ async function openRoomPreviewSheet(code) {
     const b = data.brief;
     const members = Array.isArray(data.members) ? data.members : [];
     const cover = b.currentCover ? hdCoverUrl(b.currentCover, 300) : PLACEHOLDER_COVER;
+    const needPwd = Boolean(b.hasPassword && b.ownerUid !== state.room.uid && state.room.code !== b.code);
     body.innerHTML =
       `<div class="lt-room-card-top">` +
         `<img class="lt-room-cover" src="${esc(cover)}" alt="" />` +
         `<div class="lt-room-info">` +
-          `<h3>${esc(b.name)}</h3>` +
+          `<h3>${esc(b.name)}${b.hasPassword ? ' · 加密' : ''}</h3>` +
           `<p>房主：${esc(b.ownerName)} · 房号 ${esc(b.code)} · ${b.memberCount}/${b.capacity} 人</p>` +
           `<p>${esc(b.currentSongName ? `正在播放：${b.currentSongName} — ${b.currentArtistName}` : '暂无正在播放的歌曲')}</p>` +
         `</div>` +
       `</div>` +
       (b.notice ? `<p style="margin:0;font-size:0.86rem;color:var(--ink-secondary);padding:10px 12px;border-radius:10px;background:var(--canvas)">公告：${esc(b.notice)}</p>` : '') +
+      (needPwd ? `<div class="lt-field"><label>房间密码</label><input type="password" id="ltPreviewPwd" maxlength="24" placeholder="输入房间密码后加入" autocomplete="off" /></div>` : '') +
       `<div class="room-members">${members.map((m) =>
         `<div class="member-chip"><span class="member-avatar" style="background:${esc(m.color || '#E04F16')}">${esc((m.name || '听')[0].toUpperCase())}</span><span>${esc(m.name)}</span>${m.uid === b.ownerUid ? '<span class="member-me">房主</span>' : ''}</div>`
       ).join('') || '<span style="font-size:0.82rem;color:var(--ink-tertiary)">当前房间暂时无人在线</span>'}</div>` +
@@ -2891,7 +3016,8 @@ async function openRoomPreviewSheet(code) {
         closeLtModal();
         navigate(`#/room/${b.code}`);
       } else {
-        joinRoomByCode(b.code);
+        const pwd = body.querySelector('#ltPreviewPwd')?.value || '';
+        joinRoomByCode(b.code, pwd);
       }
     });
   } catch {
@@ -3056,6 +3182,23 @@ function refreshRoomUIOnly() {
   const unlockBanner = $('#roomUnlockBanner', root);
   if (unlockBanner) unlockBanner.hidden = !state.room.needsAutoplayUnlock;
 
+  const voteBanner = $('#roomVoteBanner', root);
+  if (voteBanner) {
+    const v = state.room.vote;
+    if (v && v.expiresAt > Date.now()) {
+      const needed = Math.max(1, Math.ceil((state.room.members.length || 1) / 2));
+      const voted = Array.isArray(v.voters) && v.voters.includes(state.room.uid);
+      voteBanner.hidden = false;
+      voteBanner.innerHTML =
+        `<span><strong>${esc(v.startedByName || '听友')}</strong> 发起投票切歌 · 当前 ${v.voters?.length || 0} / ${needed} 票</span>` +
+        `<button type="button" class="btn-ink" id="btnCastVoteSkip" style="height:34px;padding:0 16px;font-size:0.82rem" ${voted ? 'disabled' : ''}>${voted ? '已赞成' : '赞成切歌'}</button>`;
+      voteBanner.querySelector('#btnCastVoteSkip')?.addEventListener('click', voteSkipRoom);
+    } else {
+      voteBanner.hidden = true;
+      voteBanner.innerHTML = '';
+    }
+  }
+
   const orderBadge = $('#ltOrderTabBadge', root);
   if (orderBadge) {
     const n = state.room.orders.length;
@@ -3079,14 +3222,17 @@ function refreshRoomUIOnly() {
       `</div>` +
       `<div class="room-now-meta">` +
         `<div class="lt-telemetry-row">` +
-          `<span class="lt-telemetry-chip"><span class="room-live-dot"></span><span id="roomSyncTelemetry">${owner ? '房主控场 · 实时广播' : (state.room.guestLocallyPaused ? '本地已暂停' : (state.room.syncModeLabel || '跟听同步中'))}</span></span>` +
-          `<span class="lt-telemetry-rtt" id="roomSyncRtt">${state.room.lastRttMs ? `RTT ${state.room.lastRttMs}ms` : ''}</span>` +
+          `<span class="lt-telemetry-chip"><span class="room-live-dot"></span><span id="roomSyncTelemetry">${owner ? (state.room.isTempHost ? '临时主持 · 实时广播' : '房主控场 · 实时广播') : (state.room.guestLocallyPaused ? '本地已暂停' : (state.room.syncModeLabel || '跟听同步中'))}</span></span>` +
+          `<button type="button" class="lt-telemetry-rtt" id="roomSyncRtt" title="点击微调蓝牙/耳机音频输出延迟" style="cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px">${state.room.lastRttMs ? `RTT ${state.room.lastRttMs}ms` : '延迟校准'}${LT()?.getAudioLatencyOffsetMs?.() ? ` · ${LT().getAudioLatencyOffsetMs() > 0 ? '+' : ''}${LT().getAudioLatencyOffsetMs()}ms` : ''}</button>` +
         `</div>` +
         `<h3>${esc(curSong ? curSong.title : '房间暂无正在播放的歌曲')}</h3>` +
         `<p>${esc(curSong ? curSong.artist : (owner ? '点击“房内选歌”或从首页/榜单选歌即可开启全房同步' : '等待房主放歌，你也可以点击“向房主点歌”'))}</p>` +
         `<div class="room-now-controls">` +
           `<button type="button" class="btn-ink" id="btnRoomPlayToggle" ${curSong ? '' : 'disabled'}>${state.playing ? (owner ? '暂停播放' : '本地暂停') : (owner ? '播放 / 同步' : '恢复跟听')}</button>` +
-          (owner ? `<button type="button" class="btn-paper" id="btnRoomNext" ${state.queue.length ? '' : 'disabled'}>下一首</button>` : `<button type="button" class="btn-paper" id="btnRoomForceSync">立即同步</button>`) +
+          (owner
+            ? `<button type="button" class="btn-paper" id="btnRoomNext" ${state.queue.length ? '' : 'disabled'}>下一首</button>`
+            : `<button type="button" class="btn-paper" id="btnRoomForceSync">立即同步</button>` +
+              (state.queue.length > 1 ? `<button type="button" class="btn-paper" id="btnRoomVoteSkip">投票切歌</button>` : '')) +
           `<button type="button" class="btn-paper" id="btnRoomOpenDetail" ${curSong ? '' : 'disabled'}>黑胶播放页</button>` +
         `</div>` +
       `</div>`;
@@ -3094,6 +3240,8 @@ function refreshRoomUIOnly() {
     nowBox.querySelector('#btnRoomPlayToggle')?.addEventListener('click', togglePlay);
     nowBox.querySelector('#btnRoomNext')?.addEventListener('click', playNext);
     nowBox.querySelector('#btnRoomForceSync')?.addEventListener('click', forceSyncRoom);
+    nowBox.querySelector('#btnRoomVoteSkip')?.addEventListener('click', voteSkipRoom);
+    nowBox.querySelector('#roomSyncRtt')?.addEventListener('click', openAudioLatencySheet);
     nowBox.querySelector('#btnRoomOpenDetail')?.addEventListener('click', () => openNowPlayingSheet());
   }
 
@@ -3146,10 +3294,12 @@ function refreshRoomUIOnly() {
         const initial = (m.name || '听')[0].toUpperCase();
         const isMe = m.uid === state.room.uid;
         const isHost = m.uid === state.room.ownerUid;
+        const isTemp = !isHost && m.uid === state.room.tempHostUid;
         return `<div class="member-chip">` +
           `<span class="member-avatar" style="background:${esc(m.color || '#E04F16')}">${esc(initial)}</span>` +
           `<span>${esc(m.name)}</span>` +
           (isHost ? `<span class="lt-role-pill is-owner" style="padding:1px 7px;font-size:0.62rem">房主</span>` : '') +
+          (isTemp ? `<span class="lt-role-pill is-owner" style="padding:1px 7px;font-size:0.62rem">临时主持</span>` : '') +
           (isMe ? `<span class="member-me">YOU</span>` : '') +
         `</div>`;
       }).join('');
@@ -3250,6 +3400,7 @@ function renderRoomSquareList() {
       `<div class="lt-room-meta-right">` +
         `<span style="display:inline-flex;align-items:center;gap:6px">` +
           (isCurrent ? `<span class="lt-role-pill is-owner">当前</span>` : (isHost ? `<span class="lt-role-pill">我的</span>` : '')) +
+          (r.hasPassword ? `<span class="lt-role-pill">加密</span>` : '') +
           `<span>NO. ${esc(r.code)}</span>` +
         `</span>` +
         `<span>${r.memberCount ?? 0} 人在线 · ${esc(r.ownerName || '听友')}</span>` +
@@ -3353,13 +3504,16 @@ function renderRoomPage(codeParam) {
 
   // View B: Active Room Hub (Sonify RoomHubSheet full-page view)
   const owner = isRoomOwner();
+  const trueOwner = isTrueRoomOwner();
+  const roleLabel = trueOwner ? '房主' : (state.room.isTempHost ? '临时主持' : '听众');
   v.innerHTML =
     `<div id="roomActiveRoot" style="display:flex;flex-direction:column;gap:24px">` +
       `<div class="room-header">` +
         `<div>` +
           `<div class="room-code-row">` +
             `<h1 class="room-code-display" style="font-family:var(--font-serif);font-weight:400;letter-spacing:-0.02em">${esc(state.room.roomName || state.room.code)}</h1>` +
-            `<span class="lt-role-pill ${owner ? 'is-owner' : ''}">${owner ? '房主' : '听众'}</span>` +
+            `<span class="lt-role-pill ${owner ? 'is-owner' : ''}">${roleLabel}</span>` +
+            (state.room.hasPassword ? `<span class="lt-role-pill">加密</span>` : '') +
             `<span class="room-sync-tag"><span class="room-live-dot"></span>NO. ${esc(state.room.code)}</span>` +
           `</div>` +
           (state.room.notice ? `<p style="margin:6px 0 0;font-family:var(--font-serif);font-style:italic;font-size:0.94rem;color:var(--ink-secondary)">${esc(state.room.notice)}</p>` : '') +
@@ -3369,7 +3523,7 @@ function renderRoomPage(codeParam) {
           `<button type="button" class="btn-paper" id="btnCopyInvite">复制邀请链接</button>` +
           `<button type="button" class="btn-paper" id="btnBackSquare">广场</button>` +
           `<button type="button" class="btn-paper" id="btnLeaveRoom">退出房间</button>` +
-          (owner
+          (trueOwner
             ? `<button type="button" class="lt-hold-dismiss" id="btnHoldDismiss" title="长按解散房间"><span class="lt-hold-fill"></span><span class="lt-hold-label">解散房间</span></button>`
             : '') +
         `</div>` +
@@ -3378,6 +3532,7 @@ function renderRoomPage(codeParam) {
         `<span>房间正在播放，点击按钮解锁浏览器音频以同步收听</span>` +
         `<button type="button" class="btn-ink" id="btnUnlockSync" style="height:36px;padding:0 16px">同步播放</button>` +
       `</div>` +
+      `<div class="room-autoplay-banner" id="roomVoteBanner" hidden></div>` +
       `<div class="room-grid">` +
         `<div class="room-main-col">` +
           `<div class="room-now-strip" id="roomNowBox"></div>` +
