@@ -586,6 +586,10 @@ function cancelPendingPlayback() {
   cancelActivePlayback = null;
 }
 
+function qualityDisplayText(q) {
+  return QUALITY_BADGE_TEXT[q] || QUALITY_LABELS[q] || q;
+}
+
 function ensureQualitySelectOption(quality, source) {
   if (!els.qualitySelect) return;
   const q = quality || state.quality || '320k';
@@ -594,7 +598,7 @@ function ensureQualitySelectOption(quality, source) {
   const currentVals = Array.from(els.qualitySelect.options).map((o) => o.value);
   if (currentVals.length !== optionList.length || optionList.some((v, idx) => currentVals[idx] !== v)) {
     els.qualitySelect.innerHTML = optionList
-      .map((item) => `<option value="${item}">${QUALITY_LABELS[item] || item} · ${item}</option>`)
+      .map((item) => `<option value="${item}">${qualityDisplayText(item)}</option>`)
       .join('');
   }
   els.qualitySelect.value = q;
@@ -603,8 +607,9 @@ function ensureQualitySelectOption(quality, source) {
 function syncQualityBadge(quality, { syncSelect = true, source } = {}) {
   const q = quality || state.actualQuality || state.quality || '320k';
   state.actualQuality = q;
-  if (els.npQualityText) els.npQualityText.textContent = QUALITY_BADGE_TEXT[q] || QUALITY_LABELS[q] || q;
-  if (els.npMenuQualityVal) els.npMenuQualityVal.textContent = QUALITY_LABELS[q] || q;
+  const label = qualityDisplayText(q);
+  if (els.npQualityText) els.npQualityText.textContent = label;
+  if (els.npMenuQualityVal) els.npMenuQualityVal.textContent = label;
   if (syncSelect) ensureQualitySelectOption(q, source);
 }
 
@@ -1778,15 +1783,15 @@ function applySourceUI(source) {
 function renderQualityOptions(source) {
   if (!els.qualitySelect) return;
   const list = PLATFORM_QUALITY[source] || ['128k', '320k', 'flac'];
-  const prev = state.quality || '320k';
+  const prev = state.actualQuality || state.quality || '320k';
   els.qualitySelect.innerHTML = list
-    .map((q) => `<option value="${q}">${QUALITY_LABELS[q] || q} · ${q}</option>`)
+    .map((q) => `<option value="${q}">${qualityDisplayText(q)}</option>`)
     .join('');
   const keep = list.includes(prev) ? prev : (list.includes('320k') ? '320k' : list[list.length - 1]);
   state.quality = keep;
   els.qualitySelect.value = keep;
   localStorage.setItem(QUALITY_KEY, keep);
-  syncQualityBadge(keep);
+  syncQualityBadge(keep, { syncSelect: false });
 }
 
 async function loadPlatforms() {
@@ -1884,7 +1889,7 @@ function bindEvents() {
     state.quality = nextQ;
     localStorage.setItem(QUALITY_KEY, nextQ);
     syncQualityBadge(nextQ, { syncSelect: true, source: src });
-    const label = QUALITY_LABELS[nextQ] || nextQ;
+    const label = qualityDisplayText(nextQ);
     const currentSong = state.queue[state.currentIndex];
     if (currentSong && audio.src) {
       toast(`正在切换到 ${label}`, 0);
@@ -1940,7 +1945,9 @@ function bindEvents() {
 
   els.npBtnMore?.addEventListener('click', (e) => {
     e.stopPropagation();
-    setMoreMenuOpen(!state.moreMenuOpen);
+    const opening = !state.moreMenuOpen;
+    if (opening) syncQualityBadge(state.actualQuality || state.quality, { syncSelect: false });
+    setMoreMenuOpen(opening);
   });
   els.npMenuQuality?.addEventListener('click', () => els.npQualityBadge?.click());
   els.npMenuTrans?.addEventListener('click', () => els.npBtnTrans?.click());
